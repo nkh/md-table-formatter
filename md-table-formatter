@@ -1,0 +1,1178 @@
+#!/usr/bin/env perl
+
+use strict ; use warnings ;
+use utf8 ;
+
+use List::Util qw/sum max/ ;
+
+binmode(STDOUT, ':utf8') ;
+binmode(STDIN, ':utf8') ;
+
+# ----------------------------------------------------------------------------
+
+my %styles = (
+	0 =>
+		{
+		tl => '|', tr => '|', bl    => '|', br => '|',
+		h  => '-', v  => '|', cross => '|',
+		t  => '|', b  => '|', l     => '|', r  => '|'
+		},
+	1 => 
+		{
+		tl => '.', tr => '.', bl    => "'", br => "'",
+		h  => '-', v  => '|', cross => '|',
+		t  => '-', b  => '-', l     => '|', r  => '|'
+		},
+	2 =>
+		{
+		tl => '+', tr => '+', bl    => '+', br => '+',
+		h  => '-', v  => '|', cross => '+',
+		t  => '+', b  => '+', l     => '+', r  => '+'
+		},
+	3 =>
+		{
+		tl => '┌', tr => '┐', bl    => '└', br => '┘',
+		h  => '─', v  => '│', cross => '┼',
+		t  => '┬', b  => '┴', l     => '├', r  => '┤'
+		},
+	4 =>
+		{
+		tl => '╔', tr => '╗', bl    => '╚', br => '╝',
+		h  => '═', v  => '║', cross => '╬',
+		t  => '╦', b  => '╩', l     => '╠', r  => '╣'
+		},
+	5 => 
+		{
+		tl => ' ', tr => ' ', bl    => ' ', br => ' ',
+		h  => ' ', v  => ' ', cross => ' ',
+		t  => ' ', b  => ' ', l     => ' ', r  => ' '
+		},
+	6 => 
+		{
+		tl => ' ', tr => ' ', bl    => ' ', br => ' ',
+		h  => '_', v  => ' ', cross => '_',
+		t  => '_', b  => '_', l     => ' ', r  => ' '
+		}
+	) ;
+
+# ----------------------------------------------------------------------------
+
+main(@ARGV)  ;
+
+# ----------------------------------------------------------------------------
+
+sub main
+{
+my @args = @_  ;
+
+my %opt =
+	(
+	style           => 0,
+	align_all       => 0,
+	align_widths    => 0,
+	no_top          => 0,
+	no_bottom       => 0,
+	no_sides        => 0,
+	from_TSV        => 0,
+	TSV_no_header   => 0,
+	max_table_width => 10_000, # Set a high value to avoid truncation
+	max_row_width   => 10_000,
+	check_width     => 0,
+	separator       => 'spaced',
+	min_dashes      => 3,
+	max_col_width   => undef,
+	col_caps        => {},
+	) ;
+
+my $input_file ;
+
+while (@args)
+	{
+	my $arg = shift @args ;
+	
+	if ($arg eq '-s' || $arg eq '--style')
+		{
+		my $style = shift @args ;
+		usage_error('--style needs a number from 0 to 6')
+			unless defined $style && $style =~ /^\d+$/ && $style <= 6 ;
+		$opt{style} = $style ;
+		}
+	elsif ($arg eq '-a' || $arg eq '--align-all')
+		{
+		$opt{align_all}     = 1 ;
+		$opt{align_widths}  = 0 ; # the later of -a/-w wins
+		}
+	elsif ($arg eq '-w' || $arg eq '--align-widths')
+		{
+		# same widths as --align-all, but every table keeps its own columns
+		$opt{align_widths} = 1 ;
+		$opt{align_all}    = 1 ;
+		}
+	elsif ($arg eq '-m' || $arg eq '--max-width')
+		{
+		my $value = shift @args ;
+		usage_error('--max-width needs a number') unless defined $value && $value =~ /^\d+$/ ;
+		$opt{max_table_width} = $value ;
+		}
+	elsif ($arg eq '-c' || $arg eq '--check-width')
+		{
+		$opt{check_width} = 1 ;
+		}
+	elsif ($arg eq '-r' || $arg eq '--max-row-width')
+		{
+		my $value = shift @args ;
+		usage_error('--max-row-width needs a number') unless defined $value && $value =~ /^\d+$/ ;
+		$opt{max_row_width} = $value ;
+		}
+	elsif ($arg eq '--column-width')
+		{
+		my $spec = shift @args ;
+		usage_error('--column-width needs a value, e.g. 20 or 2=12,4=30') unless defined $spec ;
+		
+		for my $part (split /,/, $spec)
+			{
+			if ($part =~ /^\s*(\d+)\s*=\s*(\d+)\s*$/)
+				{
+				$opt{col_caps}{$1} = $2 ;
+				}
+			elsif ($part =~ /^\s*(\d+)\s*$/)
+				{
+				$opt{max_col_width} = $1 ;
+				}
+			else
+				{
+				usage_error("bad --column-width value '$part'; expected N or COLUMN=N") ;
+				}
+			}
+		}
+	elsif ($arg eq '--separator')
+		{
+		my $separator = shift @args ;
+		usage_error('--separator needs spaced or compact') unless defined $separator ;
+		usage_error("bad --separator value '$separator'; expected spaced or compact")
+			unless $separator eq 'spaced' || $separator eq 'compact' ;
+		$opt{separator} = $separator ;
+		}
+	elsif ($arg eq '--min-dashes')
+		{
+		my $min_dashes = shift @args ;
+		usage_error('--min-dashes needs a number') unless defined $min_dashes ;
+		usage_error("bad --min-dashes value '$min_dashes'") unless $min_dashes =~ /^\d+$/ && $min_dashes > 0 ;
+		$opt{min_dashes} = $min_dashes ;
+		}
+	elsif ($arg eq '--no-top')
+		{
+		$opt{no_top} = 1 ;
+		}
+	elsif ($arg eq '--no-bottom')
+		{
+		$opt{no_bottom} = 1 ;
+		}
+	elsif ($arg eq '--no-sides')
+		{
+		$opt{no_sides} = 1 ;
+		}
+	elsif ($arg eq '--from-TSV')
+		{
+		$opt{from_TSV} = 1 ;
+		}
+	elsif ($arg eq '--TSV-no-header')
+		{
+		$opt{TSV_no_header} = 1 ;
+		}
+	elsif ($arg eq '-h' || $arg eq '--help')
+		{
+					print help_text() ;
+			exit 0 ;
+		}
+	elsif (!defined $input_file && $arg !~ /^-/)
+		{
+		$input_file = $arg ;
+		}
+	else
+		{
+		usage_error("unknown option '$arg'") ;
+		}
+	}
+
+if ($opt{style} == 0)
+	{
+	$opt{no_top}    = 1 ;
+	$opt{no_bottom} = 1 ;
+	}
+
+# The delimiter row needs room for its dashes and colons inside a column.
+$opt{min_col_width} = max(3, $opt{min_dashes}) ;
+
+my @lines ;
+if (defined $input_file)
+	{
+	my $fh ;
+	if (!open($fh, '<:utf8', $input_file))
+		{
+		print STDERR "md-table-formatter: cannot open '$input_file': $!\n" ;
+		exit 2 ;
+		}
+	@lines = <$fh> ;
+	close $fh ;
+	chomp @lines ;
+	}
+else
+	{
+	@lines = <STDIN> ;
+	chomp @lines ;
+	}
+
+@lines = from_TSV(\@lines, $opt{TSV_no_header}) if $opt{from_TSV} ;
+
+my $max_exceeded = process_input(\%opt, \@lines) ;
+
+exit($max_exceeded ? 1 : 0) ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub help_text
+{
+return <<'HELP' ;
+Usage: md-table-formatter [OPTIONS] [FILE]
+
+Formats markdown tables read from stdin or FILE and outputs to stdout.
+
+Options:
+  --style|s N           table style
+                        0 = Markdown (default)
+                        1 = Asciio
+                        2 = ASCII (+, -, |)
+                        3 = Light box-drawing (Unicode)
+                        4 = Heavy box-drawing (Unicode)
+                        5 = Minimal (spaces only)
+                        6 = horizontal lines only
+
+  --align-all|a         align columns across all tables in the document
+  --align-widths|w      like --align-all, but do not add columns to tables
+                        that have fewer
+  --max-width|m N       maximum table width
+  --max-row-width|r N   maximum row width; rows that do not fit are prefixed
+                        with '@' and the exit code is 1
+  --column-width N      cap every column at N characters
+  --column-width C=N    cap column C (1-based) at N characters
+  --column-width C=N,D=M  several columns in one argument (repeatable)
+  --separator MODE      markdown delimiter row: spaced (default, "| --- |")
+                        or compact ("|---|")
+  --min-dashes N        minimum number of dashes in a delimiter cell (default 3)
+  --check-width|c       report overflowing rows on stderr as JSON
+  --no-top              no top line
+  --no-bottom           no bottom line
+  --no-sides            no side lines
+  --from-TSV            convert from TSV format to markdown table
+  --TSV-no-header       do not treat the first line as a header when converting from TSV
+  --help|h              show this help message
+
+Arguments:
+  FILE                  input file (reads from stdin if not specified)
+
+Exit codes:
+  0  formatted, nothing overflows
+  1  a row was marked with '@' (too wide, or a bare pipe in a code span),
+     or a table was too wide and passed through unformatted
+  2  usage or I/O error
+  3  reserved for non-portable output
+
+Example:
+
+  cat table.md | md-table-formatter -s 2
+  md-table-formatter -s 1 --align-all table.md
+  md-table-formatter --column-width 2=12 --separator compact table.md
+HELP
+}
+
+# ----------------------------------------------------------------------------
+
+sub usage_error
+{
+my ($message) = @_ ;
+
+print STDERR "md-table-formatter: $message\n\n" ;
+print STDERR help_text() ;
+exit 2 ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub from_TSV
+{
+my ($lines, $no_header) = @_ ;
+
+my $is_header = 1 ;
+my @lines ;
+
+foreach my $line ( $lines->@* )
+	{
+	my @cols = map { escape_tsv_field($_) } split_tsv_line($line) ;
+	my $row = join( " | ", @cols ) ;
+	push @lines, "| $row |"  ;
+	
+	if ( $is_header && !$no_header )
+		{
+		my $sep = join( " | ", map( "---", @cols ) ) ;
+		push @lines, "| $sep |" ;
+		$is_header = 0 ;
+		}
+	}
+
+return @lines ;
+}
+
+# ----------------------------------------------------------------------------
+
+# A TSV field may be quoted with double quotes; "" is a literal quote.
+sub split_tsv_line
+{
+my ($line) = @_ ;
+
+my @fields ;
+my $i   = 0 ;
+my $len = length $line ;
+
+while (1)
+	{
+	my $field = '' ;
+	
+	if ($i < $len && substr($line, $i, 1) eq '"')
+		{
+		$i++ ;
+		while ($i < $len)
+			{
+			my $ch = substr($line, $i, 1) ;
+			if ($ch eq '"')
+				{
+				if ($i + 1 < $len && substr($line, $i + 1, 1) eq '"')
+					{
+					$field .= '"' ;
+					$i += 2 ;
+					next ;
+					}
+				$i++ ;
+				last ;
+				}
+			$field .= $ch ;
+			$i++ ;
+			}
+		# anything after the closing quote up to the tab is ignored
+		$i++ while $i < $len && substr($line, $i, 1) ne "\t" ;
+		}
+	else
+		{
+		while ($i < $len && substr($line, $i, 1) ne "\t")
+			{
+			$field .= substr($line, $i, 1) ;
+			$i++ ;
+			}
+		}
+	
+	$field =~ s/\t/ /g ; # a tab cannot be represented inside a table cell
+	push @fields, $field ;
+	last if $i >= $len ;
+	$i++ ; # the tab
+	if ($i >= $len) { push @fields, '' ; last } # trailing tab
+	}
+
+return @fields ;
+}
+
+# ----------------------------------------------------------------------------
+
+# TSV text is literal: make backslashes and pipes survive a GFM cell parser.
+sub escape_tsv_field
+{
+my ($text) = @_ ;
+
+$text =~ s/\\/\\\\/g ;
+$text =~ s/\|/\\|/g ;
+
+return $text ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub process_input
+{
+my ($opt, $lines) = @_ ;
+
+my $i = 0 ;
+my @tables ;
+my @output_plan ;
+my $accumulate_text ;
+
+while ($i < @$lines)
+	{
+	if (is_table_start($lines, $i))
+		{
+		$accumulate_text = undef ;
+		
+		my $start = $i ;
+		my @table_lines ;
+		my $has_delimiter = ($start + 1 < @$lines && is_separator_line($lines->[$start + 1])) ;
+		
+		while ($i < @$lines && is_table_row($lines->[$i], $has_delimiter))
+			{
+			push @table_lines, $lines->[$i] ;
+			$i++ ;
+			}
+		
+		my $table = parse_table(\@table_lines, $start + 1) ;
+		
+		if (@{ $table->{headers} } > 0)
+			{
+			$table->{max_cols} = max_columns($table->{headers}, $table->{rows}) ;
+			push @tables, $table ;
+			push @output_plan, { type => 'table', table => $table, lines => \@table_lines } ;
+			}
+		else
+			{
+			push @output_plan, { type => 'text', lines => \@table_lines } ;
+			} 
+		}
+	else
+		{
+		if($accumulate_text)
+			{
+			push $accumulate_text->@*, $lines->[$i] ;
+			}
+		else
+			{
+			$accumulate_text = [ $lines->[$i] ] ;
+			push @output_plan, { type => 'text', lines => $accumulate_text } ;
+			}
+		
+		$i++ ;
+		}
+	}
+
+my $max_exceeded = 0 ;
+
+if ($opt->{align_all} && @tables > 0)
+	{
+	# --align-widths shares the widths but leaves short tables at their own
+	# column count; --align-all pads them out to the widest table.
+	my $add_columns     = !$opt->{align_widths} ;
+	my $global_max_cols = 0 ;
+	for my $table (@tables)
+		{
+		$global_max_cols = $table->{max_cols} if $table->{max_cols} > $global_max_cols ;
+		}
+	
+	my @global_widths = (0) x $global_max_cols ;
+	
+	for my $table (@tables)
+		{
+		my $widths = calculate_widths($table->{headers}, $table->{rows}, $table->{max_cols}, $opt, $styles{ $opt->{style} }) ;
+		
+		for (my $j = 0; $j < @$widths; $j++)
+			{
+			$global_widths[$j] = $widths->[$j] if $widths->[$j] > $global_widths[$j] ;
+			}
+		}
+	
+	for my $item (@output_plan)
+		{
+		if ($item->{type} eq 'table')
+			{
+			my $cols = $add_columns ? $global_max_cols : $item->{table}{max_cols} ;
+			
+			my @widths = @global_widths[ 0 .. $cols - 1 ] ;
+			
+			$max_exceeded += print_table($item, \@widths, $opt) ;
+			}
+		else
+			{
+			for my $line (@{$item->{lines}})
+				{
+				print $line . "\n"  ;
+				}
+			}
+		}
+	}
+else
+	{
+	for my $item (@output_plan)
+		{
+		if ($item->{type} eq 'table')
+			{
+			my $table      = $item->{table} ;
+			
+			my $col_widths = calculate_widths($table->{headers}, $table->{rows}, $table->{max_cols}, $opt, $styles{ $opt->{style} }) ;
+			
+			$max_exceeded += print_table($item, $col_widths, $opt) ;
+			}
+		else
+			{
+			for my $line (@{$item->{lines}})
+				{
+				print $line . "\n"  ;
+				}
+			}
+		}
+	}
+
+return $max_exceeded ;
+}
+
+# ----------------------------------------------------------------------------
+
+# A table starts at a leading-pipe line (as before), or at a GFM table whose
+# header has no leading pipe but is followed by a delimiter row.
+sub is_table_start
+{
+my ($lines, $i) = @_ ;
+
+my $line = $lines->[$i] ;
+
+return 1 if $line =~ /^\s*\|/ ;
+return 0 if $line =~ /^\s*$/ ;
+return 0 unless has_unescaped_pipe($line) ;
+return 0 if $i + 1 >= @$lines ;
+
+return is_separator_line($lines->[$i + 1]) ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub is_table_row
+{
+my ($line, $has_delimiter) = @_ ;
+
+return $line =~ /^\s*\|/ if !$has_delimiter ;
+return 0 if $line =~ /^\s*$/ ;
+
+return has_unescaped_pipe($line) ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub is_separator_line
+{
+my ($line) = @_ ;
+my $trimmed = trim($line) ;
+
+return 0 if $trimmed eq '' ;
+
+my @cells = map { trim($_) } split_row($trimmed) ;
+
+return is_separator_row(\@cells) ;
+}
+
+# ----------------------------------------------------------------------------
+
+# Escape-aware scanner. A pipe is a cell boundary unless it is preceded by an
+# odd number of backslashes; `\|` stays in the cell exactly as written.
+sub split_row
+{
+my ($line) = @_ ;
+
+my @cells ;
+my $cell    = '' ;
+my $pending = 0 ; # consecutive backslashes at the end of $cell
+
+for my $ch (split //, $line)
+	{
+	
+	if ($ch eq '\\')
+		{
+		$cell .= $ch ;
+		$pending++ ;
+		next ;
+		}
+	
+	if ($ch eq '|')
+		{
+		if ($pending % 2)
+			{
+			$cell .= $ch ; # escaped: keep both characters
+			}
+		else
+			{
+			push @cells, $cell ;
+			$cell = '' ;
+			}
+		$pending = 0 ;
+		next ;
+		}
+	
+	$cell .= $ch ;
+	$pending = 0 ;
+	}
+
+push @cells, $cell ;
+
+# a leading '|' opens the row, a trailing '|' closes it
+shift @cells if @cells && $cells[0] eq '' && $line =~ /^\s*\|/ ;
+pop   @cells if @cells && $cells[-1] eq '' && ends_with_unescaped_pipe($line) ;
+
+return @cells ;
+}
+
+# ----------------------------------------------------------------------------
+
+# Index just past a backtick run of exactly $run that closes the span opened
+# before $from, or 0 when the line has no such run.
+sub find_closing_run
+{
+my ($chars, $from, $run) = @_ ;
+
+for (my $i = $from ; $i < @$chars ; )
+	{
+	if ($chars->[$i] ne '`') { $i++ ; next }
+	
+	my $len = 1 ;
+	$len++ while $i + $len < @$chars && $chars->[ $i + $len ] eq '`' ;
+	
+	return $i + $len if $len == $run ;
+	
+	$i += $len ;
+	}
+
+return 0 ;
+}
+
+# ----------------------------------------------------------------------------
+
+# GFM splits a row into cells before it parses inlines, so a pipe inside a code
+# span still divides the row and usually tears the span in half. The portable
+# fix is to write \|, so the row is reported rather than rewritten.
+sub has_pipe_in_code_span
+{
+my ($line) = @_ ;
+
+my @chars   = split //, $line ;
+my $pending = 0 ;
+my $code    = 0 ;
+
+for (my $i = 0 ; $i < @chars ; $i++)
+	{
+	my $ch = $chars[$i] ;
+	
+	if ($ch eq '\\') { $pending++ ; next }
+	
+	if ($ch eq '`' && !($pending % 2))
+		{
+		my $run = 1 ;
+		$run++ while $i + $run < @chars && $chars[ $i + $run ] eq '`' ;
+		
+		if ($code == 0)
+			{
+			$code = $run if find_closing_run(\@chars, $i + $run, $run) ;
+			}
+		elsif ($run == $code)
+			{
+			$code = 0 ;
+			}
+		
+		$pending = 0 ;
+		$i += $run - 1 ;
+		next ;
+		}
+	
+	return 1 if $ch eq '|' && $code && !($pending % 2) ;
+	$pending = 0 ;
+	}
+
+return 0 ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub ends_with_unescaped_pipe
+{
+my ($line) = @_ ;
+
+$line =~ s/\s+$// ;
+
+return $line =~ /(?<!\\)(?:\\\\)*\|$/ ? 1 : 0 ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub has_unescaped_pipe
+{
+return $_[0] =~ /(?<!\\)(?:\\\\)*\|/ ? 1 : 0 ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub trim
+{
+my ($text) = @_ ;
+$text =~ s/^\s+|\s+$//g ;
+return $text ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub parse_table
+{
+my ($lines, $first_line_no) = @_ ;
+
+my (@headers, @alignments, @rows, @row_lines, @row_pipe_warns) ;
+my $has_separator    = 0 ;
+my $seen_header      = 0 ;
+my $header_pipe_warn = 0 ;
+my $line_no          = $first_line_no - 1 ;
+
+for my $raw (@$lines)
+	{
+	$line_no++ ;
+	my $line = trim($raw) ;
+	next if $line eq '' ;
+	
+	my @cells = map { trim($_) } split_row($line) ;
+	
+	if (!$seen_header)
+		{
+		if (is_separator_row(\@cells))
+			{
+			@alignments    = parse_alignments(\@cells) ;
+			$has_separator = 1 ;
+			$seen_header   = 1 ;
+			next ;
+			}
+		
+		@headers          = @cells ;
+		$header_pipe_warn = has_pipe_in_code_span($line) ;
+		$seen_header      = 1 ;
+		next ;
+		}
+	
+	if (!$has_separator && is_separator_row(\@cells))
+		{
+		@alignments    = parse_alignments(\@cells) ;
+		$has_separator = 1 ;
+		next ;
+		}
+	
+	push @rows, \@cells ;
+	push @row_lines, $line_no ;
+	push @row_pipe_warns, has_pipe_in_code_span($line) ;
+	}
+
+my @normalised ;
+for my $i (0 .. $#headers)
+	{
+	push @normalised, defined $alignments[$i] ? $alignments[$i] : 'none' ;
+	}
+@alignments = @normalised ;
+
+return
+	{
+			headers          => \@headers,
+		alignments       => \@alignments,
+		rows             => \@rows,
+		row_lines        => \@row_lines,
+		row_pipe_warns   => \@row_pipe_warns,
+		header_pipe_warn => $header_pipe_warn,
+		header_line      => $first_line_no,
+	} ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub is_separator_row
+{
+my ($cells) = @_ ;
+
+return 0 unless @$cells ;
+
+for my $cell (@$cells)
+	{
+	return 0 unless $cell =~ /^\s*:?-+:?\s*$/ ;
+	}
+
+return 1 ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub parse_alignments
+{
+my ($cells) = @_ ;
+my @aligns ;
+
+for my $cell (@$cells)
+	{
+	if ($cell =~ /^\s*:-+:\s*$/)
+		{
+		push @aligns, 'center' ;
+		}
+	elsif ($cell =~ /^\s*:-+\s*$/)
+		{
+		push @aligns, 'left' ; # explicit ':---', as opposed to plain '---'
+		}
+	elsif ($cell =~ /^\s*-+:\s*$/)
+		{
+		push @aligns, 'right' ;
+		}
+	else
+		{
+		push @aligns, 'none' ;
+		}
+	}
+
+return @aligns ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub max_columns
+{
+my ($headers, $rows) = @_ ;
+my $max = scalar @$headers ;
+
+for my $row (@$rows)
+	{
+	my $count = scalar @$row ;
+	$max      = $count if $count > $max ;
+	}
+
+return $max ;
+}
+
+# ----------------------------------------------------------------------------
+
+# East Asian Wide/Fullwidth take two columns; combining marks and zero-width
+# joiners take none. Backslashes count, so `\|` is two source columns.
+sub char_width
+{
+my ($ch) = @_ ;
+
+return 0 if $ch =~ /[\p{Mn}\p{Me}\x{200B}\x{200D}\x{FE0E}\x{FE0F}]/ ;
+return 2 if $ch =~ /[\p{East_Asian_Width=Wide}\p{East_Asian_Width=Fullwidth}]/ ;
+
+return 1 ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub display_width
+{
+my ($text) = @_ ;
+
+return 0 unless defined $text ;
+
+my $width = 0 ;
+$width += char_width($_) for split //, $text ;
+
+return $width ;
+}
+
+# ----------------------------------------------------------------------------
+
+# Width of the cell as it renders: escapes collapse (`\|` is one column),
+# `<br>` is a line break, and emphasis/code markers are not printed.
+sub rendered_width
+{
+my ($text) = @_ ;
+
+return 0 unless defined $text ;
+
+my $rendered = $text ;
+$rendered =~ s/<br\s*\/?>//gi ;
+$rendered =~ s/\\\|/|/g ;
+$rendered =~ s/`([^`]*)`/$1/g ;
+$rendered =~ s/\*\*([^*]*)\*\*/$1/g ;
+$rendered =~ s/(?<!\\)\*([^*]+)\*/$1/g ;
+$rendered =~ s/(?<!\\)_([^_]+)_/$1/g ;
+$rendered =~ s/!?\[([^\]]*)\]\([^)]*\)/$1/g ;
+
+return display_width($rendered) ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub join_row
+{
+my ($parts, $s, $no_sides) = @_ ;
+
+return join(' ' . $s->{v} . ' ', @$parts) if $no_sides ;
+
+return $s->{v} . ' ' . join(' ' . $s->{v} . ' ', @$parts) . ' ' . $s->{v} ;
+}
+
+# ----------------------------------------------------------------------------
+
+# The width of a printed row line whose cells are exactly @$widths wide.
+sub table_line_width
+{
+my ($widths, $s, $no_sides) = @_ ;
+
+my @parts = map { ' ' x $_ } @$widths ;
+
+return display_width(join_row(\@parts, $s, $no_sides)) ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub apply_column_caps
+{
+my ($widths, $opt) = @_ ;
+
+for my $i (0 .. $#$widths)
+	{
+	my $width = $widths->[$i] ;
+	
+	$width = $opt->{max_col_width}
+		if defined $opt->{max_col_width} && $width > $opt->{max_col_width} ;
+	
+	my $cap = $opt->{col_caps}{ $i + 1 } ;
+	$width = $cap if defined $cap && $width > $cap ;
+	
+	$width = $opt->{min_col_width} if $width < $opt->{min_col_width} ;
+	
+	$widths->[$i] = $width ;
+	}
+}
+
+# ----------------------------------------------------------------------------
+
+sub calculate_widths
+{
+my ($headers, $rows, $max_cols, $opt, $s) = @_ ;
+my @widths = (0) x $max_cols ;
+
+my $formatting_length = table_line_width([(0) x $max_cols], $s, $opt->{no_sides}) ;
+
+my $total_width = 0 ;
+
+for (my $i = 0; $i < @$headers; $i++)
+	{
+	$widths[$i]   = display_width($headers->[$i]) ;
+	$total_width += $widths[$i] ;
+	}
+
+$total_width += $formatting_length ;
+
+for my $row (@$rows)
+	{
+	my @row_widths = @widths ;
+	
+	for (my $i = 0; $i < @$row; $i++)
+		{
+		my $len = display_width($row->[$i]) ;
+		$row_widths[$i] = $len if $len > $row_widths[$i] ;
+		}
+	
+	my $row_total_width = sum(@row_widths) + $formatting_length ;
+	
+	# a row only widens the table while the whole row still fits
+	if ($row_total_width <= $opt->{max_row_width} && $row_total_width > $total_width)
+		{
+		@widths            = @row_widths ;
+		$total_width       = $row_total_width ;
+		}
+	}
+
+apply_column_caps(\@widths, $opt) ;
+
+return \@widths ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub print_table
+{
+my ($item, $widths, $opt) = @_ ;
+
+my $table = $item->{table} ;
+my $s     = { %{ $styles{ $opt->{style} } } } ; # --no-sides edits the copy
+
+if ($opt->{no_sides})
+	{
+	$s->{tl} = '' ; $s->{tr} = '' ;
+	$s->{l}  = '' ; $s->{r}  = '' ;
+	$s->{bl} = '' ; $s->{br} = '' ;
+	}
+
+my $table_width = table_line_width($widths, $s, $opt->{no_sides}) ;
+
+my $max_exceeded = 0 ;
+
+if($table_width <= $opt->{max_table_width})
+	{
+	print_border('top', $widths, $s, $table->{alignments}, $opt) unless $opt->{no_top} ;
+	$max_exceeded += print_row($table->{headers}, $table->{header_line}, $widths,
+		$table->{alignments}, $opt, $s, $table->{header_pipe_warn}) ;
+	print_border('middle', $widths, $s, $table->{alignments}, $opt) ;
+	
+	for (my $index = 0; $index < @{ $table->{rows} }; $index++)
+		{
+		$max_exceeded += print_row
+			(
+			$table->{rows}[$index],
+			$table->{row_lines}[$index],
+			$widths,
+			$table->{alignments},
+			$opt,
+			$s,
+			$table->{row_pipe_warns}[$index]
+			) ;
+		}
+	
+	print_border('bottom', $widths, $s, $table->{alignments}, $opt) unless $opt->{no_bottom} ;
+	}
+else
+	{
+	$max_exceeded = 1 ;
+	
+	for my $line ($item->{lines}->@*)
+		{
+		print $line . "\n"  ;
+		}
+	}
+
+return $max_exceeded ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub print_border
+{
+my ($type, $widths, $s, $alignments, $opt) = @_ ;
+my @parts ;
+
+for (my $i = 0; $i < @$widths; $i++)
+	{
+	if ($opt->{style} == 0 && $type eq 'middle')
+		{
+		my $align = $i < @$alignments ? $alignments->[$i] : 'none' ;
+		push @parts, delimiter_cell($widths->[$i], $align, $s, $opt) ;
+		}
+	else
+		{
+		push @parts, ' ' . $s->{h} x 3 . ' ' x ($widths->[$i] - 2) ;
+		}
+	}
+
+if ($type eq 'top')
+	{
+	print $s->{tl} . join($s->{t}, @parts) . $s->{tr} . "\n"  ;
+	}
+elsif ($type eq 'middle')
+	{
+	print $s->{l} . join($s->{cross}, @parts) . $s->{r} . "\n"  ;
+	}
+elsif ($type eq 'bottom')
+	{
+	print $s->{bl} . join($s->{b}, @parts) . $s->{br} . "\n"  ;
+	}
+}
+
+# ----------------------------------------------------------------------------
+
+# One delimiter cell, exactly $width + 2 columns wide like every other cell.
+sub delimiter_cell
+{
+my ($width, $align, $s, $opt) = @_ ;
+
+my $spaced  = $opt->{separator} eq 'spaced' ;
+my $room    = $spaced ? $width + 1 : $width + 2 ;
+my $colon_l = ($align eq 'center' || $align eq 'left')  ? 1 : 0 ;
+my $colon_r = ($align eq 'center' || $align eq 'right') ? 1 : 0 ;
+
+my $available = $room - $colon_l - $colon_r ;
+my $dashes    = $spaced ? $opt->{min_dashes} : $available ;
+$dashes = $available if $dashes > $available ;
+$dashes = 1 if $dashes < 1 ;
+
+my $marker = ($colon_l ? ':' : '') . ($s->{h} x $dashes) . ($colon_r ? ':' : '') ;
+my $part   = ($spaced ? ' ' : '') . $marker ;
+$part .= ' ' x ($width + 2 - display_width($part)) ;
+
+return $part ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub print_row
+{
+my ($cells, $at_line, $widths, $alignments, $opt, $s, $pipe_warn) = @_ ;
+
+my (@formatted, @cells_widths, @cells_rendered_widths) ;
+my $width_problem = 0 ;
+
+for (my $i = 0 ; $i < @$widths ; $i++)
+	{
+	my $cell  = $i < @$cells ? $cells->[$i] : '' ;
+	my $width = $widths->[$i] ;
+	my $align = $i < @$alignments ? $alignments->[$i] : 'none' ;
+	
+	my $cell_width = display_width($cell) ;
+	$width_problem = 1 if $cell_width > $width ; # e.g. a --column-width cap
+	
+	push @formatted, format_cell($cell, $width, $align) ;
+	push @cells_widths, $cell_width ;
+	push @cells_rendered_widths, rendered_width($cell) ;
+	}
+
+my $row = join_row(\@formatted, $s, $opt->{no_sides}) ;
+
+$width_problem = 1 if display_width($row) > $opt->{max_row_width} ;
+
+my $marked = $width_problem || $pipe_warn ;
+
+if ($marked)
+	{
+	print "@" . $row . "\n"  ;
+	
+	if ($opt->{check_width} && $width_problem)
+		{
+		print STDERR 
+			  "{"
+			. "\"line\": $at_line, "
+			. "\"column_widths\": [" . join(', ', @$widths) . "], "
+			. "\"cells_widths\": [" . join(', ', @cells_widths) . "], "
+			. "\"cells_rendered_widths\": [" . join(', ', @cells_rendered_widths) . "]"
+			."}\n"  ;
+		}
+	
+	if ($opt->{check_width} && $pipe_warn)
+		{
+		print STDERR "{\"line\": $at_line, \"pipe_in_code_span\": true}\n" ;
+		}
+	}
+else
+	{
+	print $row . "\n"  ;
+	}
+
+return $marked ? 1 : 0 ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub format_cell
+{
+my ($text, $width, $align) = @_ ;
+
+my $pad = $width - display_width($text) ;
+$pad = 0 if $pad < 0 ;
+
+my ($left_pad, $right_pad) ;
+
+if ($align eq 'center')
+	{
+	$left_pad  = int($pad / 2) ;
+	$right_pad = $pad - $left_pad ;
+	}
+elsif ($align eq 'right')
+	{
+	$left_pad  = $pad ;
+	$right_pad = 0 ;
+	}
+else
+	{
+	$left_pad  = 0 ;
+	$right_pad = $pad ;
+	}
+
+return ' ' x $left_pad . $text . ' ' x $right_pad ;
+}
