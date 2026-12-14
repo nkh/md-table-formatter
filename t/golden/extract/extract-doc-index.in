@@ -1,0 +1,5 @@
+| Page | Summary |
+| --- | --- |
+| install | How to build the tool and install the man page |
+| options | Every command line option and its default |
+| tests | How to run the suite and read a failure |

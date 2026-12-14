@@ -1,0 +1,14 @@
+[book]
+title = "md-table-formatter"
+authors = ["nkh"]
+language = "en"
+src = "src"
+description = "Align, check and shorten Markdown pipe tables with one Perl script."
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"

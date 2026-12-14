@@ -1,0 +1,17 @@
+| Topic         | Decision                     |
+| ---           | ---                          |
+| Release date  | Ship on the [a17a313]        |
+| Test coverage | Add cases for the [ce1e8ed]  |
+| Docs          | Update the man [f6343f4]     |
+
+### Ship on the [a17a313]
+
+Ship on the second Tuesday of March
+
+### Add cases for the [ce1e8ed]
+
+Add cases for the cut rules before the release
+
+### Update the man [f6343f4]
+
+Update the man page and the README together

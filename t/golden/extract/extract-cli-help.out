@@ -1,0 +1,17 @@
+| Option             | Behaviour                |
+| ---                | ---                      |
+| --extract-overflow | Moves a long [02e92c5]   |
+| --reintegrate      | Puts the text [7ae72f2]  |
+| --max-width        | Prints a [c9e39ab]       |
+
+### Moves a long [02e92c5]
+
+Moves a long cell to a section below the table
+
+### Puts the text [7ae72f2]
+
+Puts the text back and removes the section
+
+### Prints a [c9e39ab]
+
+Prints a table that is too wide as it is

@@ -1,0 +1,29 @@
+| Code | Meaning                | What to do             |
+| ---  | ---                    | ---                    |
+| 404  | The page [54cc5bd]     | Check the [e9ba002]    |
+| 403  | The server [7616bdd]   | Ask the [5257751]      |
+| 500  | The script [46a6409]   | Read the [b7dd32e]     |
+
+### The page [54cc5bd]
+
+The page does not exist on this server
+
+### Check the [e9ba002]
+
+Check the link and try again
+
+### The server [7616bdd]
+
+The server refuses to show this page
+
+### Ask the [5257751]
+
+Ask the owner for access
+
+### The script [46a6409]
+
+The script failed before it sent a reply
+
+### Read the [b7dd32e]
+
+Read the log file first

@@ -9,6 +9,10 @@ make            # list the targets
 make test       # run the test suite (prove -l t)
 make check      # syntax-check the program
 make man        # render the generated man page as text
+make book       # build the documentation book
+make serve      # serve the book on http://localhost:3000
+make open       # build the book and open it
+make clean      # remove build/ and docs/book/
 sudo make install    # install the program and its man page
 sudo make uninstall  # remove them again
 ```
@@ -52,8 +56,11 @@ Options:
   --column-width C=N,D=M   several columns in one argument (repeatable)
   --separator MODE         markdown delimiter row: spaced (default, "| --- |")
                            or compact ("|---|")
-  --min-dashes N           minimum number of dashes in a delimiter cell (default 3)
+  --min-dashes N           minimum dashes in a delimiter cell and minimum column width (default 3)
   --check-width|c          report overflowing rows on stderr as JSON
+  --extract-overflow       shorten a cell wider than its column to " [ref]" and
+                           write the full text in a section below the table
+  --reintegrate            put the text back into the cells and drop the sections
   --no-top                 no top line
   --no-bottom              no bottom line
   --no-sides               no side lines
@@ -70,12 +77,15 @@ Options:
 
 ## Exit codes
 
-| Code | Meaning                                                                                                                          |
-| ---  | ---                                                                                                                              |
-| 0    | formatted, nothing marked                                                                                                        |
-| 1    | a row was marked with `@` (too wide, or a bare pipe in a code span), or a table was too wide for `--max-width` and printed as is |
-| 2    | usage or I/O error                                                                                                               |
-| 3    | reserved for non-portable output                                                                                                 |
+| Code | Meaning |
+| ---  | --- |
+| 0 | formatted, nothing marked |
+| 1 | a row got `@`, or a table passed `--max-width` unchanged |
+| 2 | usage or I/O error |
+| 3 | reserved for non-portable output |
+
+A row gets `@` when it is too wide, has a bare pipe in a code span, or holds a
+cell wider than its `--column-width` cap.
 
 `--max-row-width` alone exits `1` when it marks a row; `--check-width` adds the
 JSON diagnostic on stderr.
@@ -120,6 +130,9 @@ stdout.
 
 If `--max-width` is exceeded, the table is printed as is and the exit code is 1.
 
+With `--reintegrate`, a bad section (no text, or two sections with one ref)
+stops the run with exit 1 and nothing on stdout.
+
 If `--max-row-width` is exceeded, the row is printed with `@` prepended and the
 exit code is 1. `@` is a marker, not valid table syntax; it makes the output
 non-reflowable, so prefer `--check-width` in scripts.
@@ -153,7 +166,8 @@ A row that is both too wide and has such a pipe produces both objects.
 `--column-width` caps a column below its natural width. This tool does not wrap
 cell text, so a cell that is wider than its capped column overflows, gets the
 `@` marker and makes the exit code 1. A cap never goes below the delimiter
-floor (`max(3, --min-dashes)`), and it applies to header cells too.
+floor: `max(3, --min-dashes)` under style 0, and 1 under the other styles, or
+N when you set `--min-dashes N`. A cap applies to header cells too.
 
 ```text
 $ printf '| Name | Description |\n|---|---|\n| a | a long description |\n' | md-table-formatter --column-width 2=8
@@ -164,6 +178,136 @@ $ printf '| Name | Description |\n|---|---|\n| a | a long description |\n' | md-
 
 `--column-width 2=12,4=30` sets several columns; `--column-width 20` sets the
 global cap. Under `--align-all` the caps apply to every table.
+
+## Long cell extraction
+
+`--column-width` can make a cell wider than its column. `--extract-overflow`
+keeps the table narrow without losing a word: the cell becomes a marker and the
+text moves to a section under the table. `--max-width` does not shorten a table:
+a table that is too wide for it is printed as it is, with exit code 1. The caps
+from `--column-width` decide the columns.
+
+```text
+$ md-table-formatter --extract-overflow --column-width 2=20 table.md
+| Name | Note                 |
+| ---  | ---                  |
+| a    | a long [5e715ff]     |
+
+### a long [5e715ff]
+
+a long description of the thing
+```
+
+The marker is one space, `[`, seven hex characters and `]`: ten columns. The
+seven characters are the start of the SHA1 of the cell text, so the marker
+points at its own section. A marker is a change to the table text, so a reader
+needs the section to know what it means.
+
+The heading repeats the text that is now in the cell and ends with the ref:
+`### <short text> [ref]`. It is the cell text, with the same marker at the end.
+
+`--reintegrate` does the reverse: it finds each `### <short text> [ref]`
+heading by the ref at the end of the line, puts the text back into the cell
+that ends in `[ref]`, and deletes the section.
+
+```text
+$ md-table-formatter --reintegrate extracted.md
+| Name | Note                            |
+| ---  | ---                             |
+| a    | a long description of the thing |
+```
+
+### Before and after
+
+A long list of fields is wide. Cap the description:
+
+```text
+| Field | Type | Description |
+| --- | --- | --- |
+| id | integer | Stable identifier of the record |
+| title | string | Short name shown in the document header |
+```
+
+```text
+$ md-table-formatter --extract-overflow --column-width 3=24 fields.md
+| Field      | Type      | Description              |
+| ---        | ---       | ---                      |
+| id         | integer   | Stable [950c903]         |
+| title      | string    | Short name [cd900c9]     |
+| updated_at | timestamp | Time of the [dd3d1ff]    |
+
+### Stable [950c903]
+
+Stable identifier of the record
+
+### Short name [cd900c9]
+
+Short name shown in the document header
+
+### Time of the [dd3d1ff]
+
+Time of the last write, in UTC
+```
+
+A plan is wide too. Cap the plan column:
+
+```text
+| Day | Plan |
+| --- | --- |
+| Monday | Train to the coast, walk to the old harbour |
+| Tuesday | Museum in the morning, market after lunch |
+```
+
+```text
+$ md-table-formatter --extract-overflow --column-width 2=26 plan.md
+| Day       | Plan                       |
+| ---       | ---                        |
+| Monday    | Train to the [8e812f1]     |
+| Tuesday   | Museum in the [3f8c90b]    |
+| Wednesday | Ferry to the [2728924]     |
+
+### Train to the [8e812f1]
+
+Train to the coast, walk to the old harbour
+
+### Museum in the [3f8c90b]
+
+Museum in the morning, market after lunch
+
+### Ferry to the [2728924]
+
+Ferry to the island and back before dark
+```
+
+More examples are in `t/golden/extract/`. Each one is a `.in` file, an `.args`
+file and an `.out` file, so you can run it by hand:
+
+```bash
+perl md-table-formatter --extract-overflow --column-width 2=26 t/golden/extract/extract-travel-plan.in
+```
+
+Rules:
+
+- Only body cells are extracted, never header cells.
+- The section heading is `### <short text> [ref]`: the text now in the cell,
+  then the ref at the end of the line.
+- The cut falls after the last `.`, `;`, `:`, `,` that a space follows, else at
+  the last space, else at the last column that fits. It never cuts a code span,
+  a link target or a `\|`.
+- A column narrower than 10 columns cannot hold the marker, so its cells stay
+  whole, get `@` and make the exit code 1.
+- A column of exactly 10 columns holds the marker alone. The heading is then
+  `### [ref]`.
+- Two cells with the same text share one section.
+- A table that `--max-width` prints unformatted gets no sections.
+- A second extraction run adds no section. The column does get narrower,
+  because the long text is gone; the text itself is safe in the section.
+- `--reintegrate` restores the text as it is and formats the table again. With
+a width limit the restored row no longer fits, so it gets `@` and the exit
+code is 1. That is expected: the text is back and the table is wide.
+- A marker with no section is reported on stderr and left in place.
+- A section with no text, or two sections with one ref, stops the run with
+exit 1 and no output.
 
 ## Delimiter row style
 
@@ -177,7 +321,8 @@ $ md-table-formatter --separator compact table.md
 | Edit selected element        | douck |
 ```
 
-`--min-dashes 5` widens the dash run and raises the minimum column width.
+`--min-dashes 5` widens the dash run and raises the minimum column width in
+every style. A border cell fills its column, so the frame stays closed.
 
 ## Vim integration
 
@@ -189,6 +334,22 @@ xnoremap <Leader>at :!md-table-formatter --max-row-width 185<CR>
 ## AI Skills integration
 
 There is an example skill, and how to install it, in the `use_as_skill` directory.
+
+## Documentation
+
+The full guide is an mdBook in `docs/`. It has a chapter for every option and
+many worked examples. Build or serve it with the make targets:
+
+```bash
+make book      # writes docs/book/
+make serve     # http://localhost:3000
+make open      # build and open in a browser
+```
+
+Set `MDBOOK=/path/to/mdbook` or `BOOKPORT=4000` on the command line to change
+the binary or the port.
+
+The man page source is `man/md-table-formatter.md`; `make man` renders it.
 
 ## CLI Examples
 
@@ -228,25 +389,25 @@ Style 0 with no top nor bottom:
 | Insert flex point (in arrow) | CA0-1 |
 ```
 
-Default style (1):
+Style 1 (not Markdown):
 
 ```text
-. ---                          - ---   .
+.--------------------------------------.
 | Operation                    | Bg    |
-| ---                          | ---   |
+|------------------------------|-------|
 | Edit selected element        | douck |
 | Add to selection             | C00-1 |
 | Quick link                   | 0A0-1 |
 | Duplicate elements           | 0AS-1 |
 | Insert flex point (in arrow) | CA0-1 |
-' ---                          - ---   '
+'--------------------------------------'
 ```
 
 Style 4, no top nor bottom:
 
 ```text
 ║ Operation                    ║ Bg    ║
-╠ ═══                          ╬ ═══   ╣
+╠══════════════════════════════╬═══════╣
 ║ Edit selected element        ║ douck ║
 ║ Add to selection             ║ C00-1 ║
 ║ Quick link                   ║ 0A0-1 ║
@@ -278,12 +439,11 @@ Input:
 | Insert flex point (in arrow) | CA0-button-1 ||
 ```
 
-Output:
+Output (default style 0):
 
 ```text
 # text that is not in a table will be passed back as is
 
-. ---                          - ---   .
 | Operation                    | Bg    |
 | ---                          | ---   |
 | Edit selected element        | douck |
@@ -291,9 +451,7 @@ Output:
 | Quick link                   | 0A0-1 |
 | Duplicate elements           | 0AS-1 |
 | Insert flex point (in arrow) | CA0-1 |
-' ---                          - ---   '
 
-. ---                          - ---          - ---   .
 | Operation                    | Binding      | extra |
 | ---                          | ---          | ---   |
 | -----------                  | ---------    |       |
@@ -302,7 +460,6 @@ Output:
 | Quick link                   | 0A0-button-1 |       |
 | Duplicate elements           | 0AS-button-1 |       |
 | Insert flex point (in arrow) | CA0-button-1 |       |
-' ---                          - ---          - ---   '
 ```
 
 ## Aligned tables
@@ -316,7 +473,6 @@ columns and keeps two columns.
 ```text
 # text that is not in a table will be passed back as is
 
-. ---                          - ---          - ---   .
 | Operation                    | Bg           |       |
 | ---                          | ---          | ---   |
 | Edit selected element        | douck        |       |
@@ -324,9 +480,7 @@ columns and keeps two columns.
 | Quick link                   | 0A0-1        |       |
 | Duplicate elements           | 0AS-1        |       |
 | Insert flex point (in arrow) | CA0-1        |       |
-' ---                          - ---          - ---   '
 
-. ---                          - ---          - ---   .
 | Operation                    | Binding      | extra |
 | ---                          | ---          | ---   |
 | -----------                  | ---------    |       |
@@ -335,7 +489,6 @@ columns and keeps two columns.
 | Quick link                   | 0A0-button-1 |       |
 | Duplicate elements           | 0AS-button-1 |       |
 | Insert flex point (in arrow) | CA0-button-1 |       |
-' ---                          - ---          - ---   '
 ```
 
 ## Tests
@@ -344,9 +497,12 @@ columns and keeps two columns.
 make test       # the same as prove -l t
 ```
 
-The suite is four files: `t/golden.t` (byte-exact fixtures plus an idempotency
-rerun), `t/exit.t` (exit codes, the `@` marker and the JSON diagnostics),
-`t/align.t` (`--align-all` versus `--align-widths`) and `t/gfm.t`.
+The suite is eight files: `t/golden.t` (byte-exact fixtures plus an idempotency
+rerun), `t/golden-extract.t` (sixteen extraction examples under
+`t/golden/extract/`, each one checked against its `.out` file and round-tripped
+through `--reintegrate`), `t/exit.t` (exit codes, the `@` marker and the JSON
+diagnostics), `t/align.t` (`--align-all` versus `--align-widths`), `t/gfm.t`,
+`t/shorten.t` (the cut rules), `t/extract.t` and `t/reintegrate.t`.
 
 It covers escaped pipes, backslash parity, code-span pipes, alignment
 round-trips, CJK and combining-mark widths, tables without a leading pipe,

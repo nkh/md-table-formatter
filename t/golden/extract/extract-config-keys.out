@@ -1,0 +1,17 @@
+| Key         | Default         | Notes                      |
+| ---         | ---             | ---                        |
+| cache_dir   | /var/cache/tool | Keep it on a [9197914]     |
+| log_level   | warning         | Raise it to [bfd7751]      |
+| retry_count | 3               | Each retry [1b01bad]       |
+
+### Keep it on a [9197914]
+
+Keep it on a local disk for speed
+
+### Raise it to [bfd7751]
+
+Raise it to debug only for a short time
+
+### Each retry [1b01bad]
+
+Each retry waits twice as long as the last

@@ -1,0 +1,17 @@
+| Field      | Type      | Description              |
+| ---        | ---       | ---                      |
+| id         | integer   | Stable [950c903]         |
+| title      | string    | Short name [cd900c9]     |
+| updated_at | timestamp | Time of the [dd3d1ff]    |
+
+### Stable [950c903]
+
+Stable identifier of the record
+
+### Short name [cd900c9]
+
+Short name shown in the document header
+
+### Time of the [dd3d1ff]
+
+Time of the last write, in UTC

@@ -1,6 +1,6 @@
 % title: md-table-formatter
 % section: 1
-% date: 2026-12-07
+% date: 2026-12-13
 % source: md-table-formatter
 % manual: User Commands
 
@@ -32,7 +32,8 @@ still separates two cells; write `\|` to keep a literal pipe in a cell. Escaped
 pipes are preserved as written.
 
 The program formats; it does not rewrite content. Wide cells are never wrapped
-or shortened. Problems are reported by marking the offending row with a **@**
+or shortened, except with **--extract-overflow**, which moves their text into a
+section below the table. Problems are reported by marking the offending row with a **@**
 prefix (and exit status 1), or, with **--check-width**, by a JSON line on
 standard error.
 
@@ -90,6 +91,121 @@ marked the same way.
 : Also report every marked row on standard error as one JSON object per line.
 See **DIAGNOSTICS**.
 
+## Long cell extraction
+
+**--extract-overflow**
+: Shorten every body cell that is wider than its column and move its text to a
+section below the table. No text is lost, and the table stays narrow. This
+option changes the cell text, so agree with the author before you use it, and
+use it only when the table is too large for its target.
+
+A shortened cell keeps the start of its text and gets a marker of exactly ten
+columns: one space, **[**, seven lowercase hex characters and **]**. The seven
+characters are the first seven of the SHA1 of the full cell text. The same
+text always gets the same ref.
+
+The full text is written once below the table, in a section. The heading
+repeats the text that is now in the cell and ends with the ref:
+
+```text
+| Name | Note             |
+| ---  | ---              |
+| a    | a long [5e715ff] |
+
+### a long [5e715ff]
+
+a long description of the thing
+```
+
+The heading is the cell text, with the same marker at the end. A reader can go
+from the cell to the section, and **--reintegrate** can go back.
+
+The cut falls after the last **.**, **;**, **:** or **,** that a space follows,
+else at the last space, else at the last column that fits. The cut never lands
+inside a code span, inside the target of a link (**]\( ... \)**), or between a
+backslash and a pipe. Trailing spaces and a dangling backslash are removed.
+Header cells are never extracted.
+
+A column narrower than ten columns cannot hold the marker: its cells stay
+whole, are marked with **@** and the exit status is 1. A column of exactly ten
+columns holds the marker alone, and the heading is then **### [ref]**. Two cells with the same
+text share one section. A table that **--max-width** prints unformatted gets no
+section, and **--max-width** alone never shortens a table: it prints a table
+that is too wide as it is and exits with status 1. The caps from
+**--column-width** decide the columns.
+
+Input:
+
+```text
+| Item | Note |
+| --- | --- |
+| coffee beans | the dark roast from the corner shop |
+| olive oil | one large tin, not the glass bottle |
+```
+
+Command and output:
+
+```text
+md-table-formatter --extract-overflow --column-width 2=22 items.md
+
+| Item         | Note                   |
+| ---          | ---                    |
+| coffee beans | the dark [7136318]     |
+| olive oil    | one large [b8f3364]    |
+
+### the dark [7136318]
+
+the dark roast from the corner shop
+
+### one large [b8f3364]
+
+one large tin, not the glass bottle
+```
+
+A plan table with a wider cap:
+
+```text
+| Day | Plan |
+| --- | --- |
+| Monday | Train to the coast, walk to the old harbour |
+| Tuesday | Museum in the morning, market after lunch |
+```
+
+```text
+md-table-formatter --extract-overflow --column-width 2=26 plan.md
+
+| Day     | Plan                       |
+| ---     | ---                        |
+| Monday  | Train to the [8e812f1]     |
+| Tuesday | Museum in the [3f8c90b]    |
+
+### Train to the [8e812f1]
+
+Train to the coast, walk to the old harbour
+
+### Museum in the [3f8c90b]
+
+Museum in the morning, market after lunch
+```
+
+**--reintegrate**
+: Put the text back. A section is a **###** heading whose line ends with **[**,
+seven lowercase hex characters and **]**. The ref is read from the end of the
+heading. Every cell that ends in ** [ref]** takes the body of the section with
+that ref, and a section that is used is deleted.
+
+The body is the text after the heading, up to the first blank line or the next
+heading. Lines in the body are joined with one space. The body may be edited
+before reintegration; the text as it is then goes into the cell.
+
+The table is formatted again at its natural width, so the restored row is wide
+again. With **--max-row-width** the restored row is marked with **@** and the
+exit status is 1; that is expected.
+
+A marker with no section is reported on standard error and left in place. A
+section with no text, or two sections with the same ref, stops the run with
+exit status 1 and no output. The two options are exclusive.
+
 ## Column widths
 
 **--column-width** *N*
@@ -104,9 +220,11 @@ values for a column override earlier ones.
 
 A cap only narrows a column; it never widens one. Because cell text is never
 wrapped, a cell wider than its capped column overflows, is marked with **@**,
-and makes the exit status 1. A cap is never applied below the delimiter floor,
-which is max(3, **--min-dashes**), so the delimiter row always stays
-renderable. Caps apply to header cells too.
+and makes the exit status 1. A cap is never applied below the delimiter floor.
+Under style 0 the floor is max(3, **--min-dashes**), so the delimiter row
+stays renderable. The other styles fill the border and size a column to its
+content, so their floor is 1. When you set **--min-dashes** *N*, every style
+keeps a column at least N wide. Caps apply to header cells too.
 
 ## Delimiter row
 
@@ -115,8 +233,10 @@ renderable. Caps apply to header cells too.
 or **compact** (**|---|**).
 
 **--min-dashes** *N*
-: Minimum number of dashes in a delimiter cell. Default: 3. This also raises
-the minimum column width, so a value above 3 makes columns at least that wide.
+: Minimum number of dashes in a style 0 delimiter cell. Default: 3. This also
+sets a minimum column width for every style, so a value above 3 makes columns
+at least that wide. Styles 1 to 6 fill the border of each cell, so the frame
+stays closed.
 
 ## Borders
 
@@ -226,6 +346,21 @@ Cap the second column and use the compact delimiter row:
 md-table-formatter --column-width 2=12 --separator compact table.md
 ```
 
+Keep a wide table narrow: move the long cells to sections below it.
+
+```text
+md-table-formatter --extract-overflow --column-width 2=26 travel.md
+```
+
+Put the text back and remove the sections:
+
+```text
+md-table-formatter --reintegrate travel.md
+```
+
+The sixteen examples in `t/golden/extract/` each have an `.in`, an `.args` and
+an `.out` file, so you can run one by hand.
+
 Align two tables that have different column counts, sharing widths but adding
 no columns:
 
@@ -248,8 +383,9 @@ md-table-formatter --from-TSV data.tsv > data.md
 
 # LIMITATIONS
 
-Cell text is never wrapped or shortened; a table that is too wide stays too
-wide until its content is edited.
+Cell text is never wrapped. A table that is too wide stays too wide until its
+content is edited, or until **--extract-overflow** moves the long cells to
+sections (see **--extract-overflow**).
 
 Styles 1 to 6 produce box-drawing or ASCII art that is not valid Markdown. Use
 the default style 0 for files.
@@ -259,6 +395,25 @@ renderers do. The row is marked so the author can write `\|` instead.
 
 Output containing a **@** marker is not valid Markdown until the marked row is
 fixed.
+
+# FILES
+
+**md-table-formatter**
+: the program.
+
+**man/md-table-formatter.md**
+: this page, as Markdown source.
+
+**man/md2man.pl**
+: converts the Markdown source to roff.
+
+**docs/**
+: the mdBook guide, with a chapter for every option and many worked
+examples. Build it with **mdbook build docs**.
+
+**t/**
+: the test suite. **t/golden/extract/** holds one runnable extraction example
+per topic, each with an **.in**, an **.args** and an **.out** file.
 
 # SEE ALSO
 

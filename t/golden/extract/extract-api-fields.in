@@ -1,0 +1,5 @@
+| Field | Type | Description |
+| --- | --- | --- |
+| id | integer | Stable identifier of the record |
+| title | string | Short name shown in the document header |
+| updated_at | timestamp | Time of the last write, in UTC |

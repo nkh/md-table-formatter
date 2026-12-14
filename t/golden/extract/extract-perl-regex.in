@@ -1,0 +1,5 @@
+| Need | Pattern | Note |
+| --- | --- | --- |
+| Find a hex colour | #[0-9a-fA-F]{6} | Anchors help in long lines |
+| Split on a pipe | \| | Escape it in a table cell |
+| Match a word | \bword\b | Use the u flag for Unicode |

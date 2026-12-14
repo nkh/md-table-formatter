@@ -1,0 +1,17 @@
+| Page    | Summary                        |
+| ---     | ---                            |
+| install | How to build the [02796e6]     |
+| options | Every command line [95bfc36]   |
+| tests   | How to run the [915061b]       |
+
+### How to build the [02796e6]
+
+How to build the tool and install the man page
+
+### Every command line [95bfc36]
+
+Every command line option and its default
+
+### How to run the [915061b]
+
+How to run the suite and read a failure

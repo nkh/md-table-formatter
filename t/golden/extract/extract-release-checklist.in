@@ -1,0 +1,5 @@
+| Step | Owner | Detail |
+| --- | --- | --- |
+| Freeze the tree | ana | No new features after this point |
+| Run the full suite | ben | Every test must pass on two Perl versions |
+| Tag the release | ana | Push the tag and the notes together |

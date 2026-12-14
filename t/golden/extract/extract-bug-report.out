@@ -1,0 +1,17 @@
+| Field    | Value                          |
+| ---      | ---                            |
+| Reporter | a user of the 4.2 [3bd9c09]    |
+| Steps    | open a table with [1252c5c]    |
+| Expected | the table stays [8ba0774]      |
+
+### a user of the 4.2 [3bd9c09]
+
+a user of the 4.2 release on macOS
+
+### open a table with [1252c5c]
+
+open a table with one very long cell
+
+### the table stays [8ba0774]
+
+the table stays narrow and keeps the text

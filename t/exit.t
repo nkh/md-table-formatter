@@ -66,6 +66,43 @@ is($status, 2, 'a non-numeric --style exits 2') ;
 ($out, $status) = run_tool(['-s', '7'], $fits) ;
 is($status, 2, 'a --style above 6 exits 2') ;
 
+# --min-dashes shapes the style 0 delimiter row and widens its columns.
+
+($out, $status) = run_tool(['--min-dashes', '6'], $fits) ;
+is(
+	$out,
+	"| A      | B      |\n| ------ | ------ |\n| 1      | 2      |\n",
+	'--min-dashes 6 widens a style 0 column'
+	) ;
+
+# The framed styles fill the border and size a column to its content.
+
+($out, $status) = run_tool(['-s', '2', '--min-dashes', '6'], $fits) ;
+is(
+	$out,
+	"+--------+--------+\n| A      | B      |\n+--------+--------+\n| 1      | 2      |\n+--------+--------+\n",
+	'--min-dashes does not widen a style 2 column'
+	) ;
+is($status, 0, 'style 2 with --min-dashes exits 0') ;
+
+# Without side pipes the border must still line up with the rows.
+
+($out, $status) = run_tool(['--no-sides'], $fits) ;
+is(
+	$out,
+	"A   | B  \n--- | ---\n1   | 2  \n",
+	'--no-sides keeps the columns aligned'
+	) ;
+
+# Style 6 draws a line under each column, as wide as the column.
+
+($out, $status) = run_tool(['-s', '6'], $fits) ;
+is(
+	$out,
+	" ___ ___ \n  A   B  \n ___ ___ \n  1   2  \n ___ ___ \n",
+	'style 6 fills each line under its column'
+	) ;
+
 ($out, $status) = run_tool(['-r', 'abc'], $fits) ;
 is($status, 2, 'a non-numeric --max-row-width exits 2') ;
 

@@ -4,6 +4,7 @@ use strict ; use warnings ;
 use utf8 ;
 
 use List::Util qw/sum max/ ;
+use Digest::SHA qw/sha1_hex/ ;
 
 binmode(STDOUT, ':utf8') ;
 binmode(STDIN, ':utf8') ;
@@ -50,8 +51,8 @@ my %styles = (
 	6 => 
 		{
 		tl => ' ', tr => ' ', bl    => ' ', br => ' ',
-		h  => '_', v  => ' ', cross => '_',
-		t  => '_', b  => '_', l     => ' ', r  => ' '
+		h  => '_', v  => ' ', cross => ' ',
+		t  => ' ', b  => ' ', l     => ' ', r  => ' '
 		}
 	) ;
 
@@ -80,8 +81,11 @@ my %opt =
 	check_width     => 0,
 	separator       => 'spaced',
 	min_dashes      => 3,
+	min_dashes_set  => 0,
 	max_col_width   => undef,
 	col_caps        => {},
+	extract_overflow => 0,
+	reintegrate     => 0,
 	) ;
 
 my $input_file ;
@@ -159,6 +163,7 @@ while (@args)
 		usage_error('--min-dashes needs a number') unless defined $min_dashes ;
 		usage_error("bad --min-dashes value '$min_dashes'") unless $min_dashes =~ /^\d+$/ && $min_dashes > 0 ;
 		$opt{min_dashes} = $min_dashes ;
+		$opt{min_dashes_set} = 1 ;
 		}
 	elsif ($arg eq '--no-top')
 		{
@@ -179,6 +184,14 @@ while (@args)
 	elsif ($arg eq '--TSV-no-header')
 		{
 		$opt{TSV_no_header} = 1 ;
+		}
+	elsif ($arg eq '--extract-overflow')
+		{
+		$opt{extract_overflow} = 1 ;
+		}
+	elsif ($arg eq '--reintegrate')
+		{
+		$opt{reintegrate} = 1 ;
 		}
 	elsif ($arg eq '-h' || $arg eq '--help')
 		{
@@ -201,8 +214,12 @@ if ($opt{style} == 0)
 	$opt{no_bottom} = 1 ;
 	}
 
-# The delimiter row needs room for its dashes and colons inside a column.
-$opt{min_col_width} = max(3, $opt{min_dashes}) ;
+# Style 0 needs room for the delimiter row. The other styles size a column to
+# its content, unless --min-dashes asks for a wider one.
+$opt{min_col_width} =
+	$opt{style} == 0 ? max(3, $opt{min_dashes})
+	: $opt{min_dashes_set} ? max(1, $opt{min_dashes})
+	: 1 ;
 
 my @lines ;
 if (defined $input_file)
@@ -225,7 +242,14 @@ else
 
 @lines = from_TSV(\@lines, $opt{TSV_no_header}) if $opt{from_TSV} ;
 
-my $max_exceeded = process_input(\%opt, \@lines) ;
+if ($opt{extract_overflow} && $opt{reintegrate})
+	{
+	usage_error('--extract-overflow and --reintegrate are exclusive') ;
+	}
+
+my $max_exceeded = $opt{reintegrate}
+	? reintegrate(\%opt, \@lines)
+	: process_input(\%opt, \@lines) ;
 
 exit($max_exceeded ? 1 : 0) ;
 }
@@ -260,8 +284,12 @@ Options:
   --column-width C=N,D=M  several columns in one argument (repeatable)
   --separator MODE      markdown delimiter row: spaced (default, "| --- |")
                         or compact ("|---|")
-  --min-dashes N        minimum number of dashes in a delimiter cell (default 3)
+  --min-dashes N        minimum dashes in a delimiter cell and minimum column
+                        width (default 3)
   --check-width|c       report overflowing rows on stderr as JSON
+  --extract-overflow    shorten a cell wider than its column to " [ref]" and
+                        write the full text in a section below the table
+  --reintegrate         put the text back into the cells and drop the sections
   --no-top              no top line
   --no-bottom           no bottom line
   --no-sides            no side lines
@@ -452,6 +480,8 @@ while ($i < @$lines)
 
 my $max_exceeded = 0 ;
 
+my $known_refs = { document_refs($lines) } if $opt->{extract_overflow} ;
+
 if ($opt->{align_all} && @tables > 0)
 	{
 	# --align-widths shares the widths but leaves short tables at their own
@@ -483,7 +513,12 @@ if ($opt->{align_all} && @tables > 0)
 			
 			my @widths = @global_widths[ 0 .. $cols - 1 ] ;
 			
+			my @sections = $opt->{extract_overflow}
+				? extract_table($item, \@widths, $opt, $known_refs)
+				: () ;
+			
 			$max_exceeded += print_table($item, \@widths, $opt) ;
+			print_sections(\@sections) ;
 			}
 		else
 			{
@@ -504,7 +539,12 @@ else
 			
 			my $col_widths = calculate_widths($table->{headers}, $table->{rows}, $table->{max_cols}, $opt, $styles{ $opt->{style} }) ;
 			
+			my @sections = $opt->{extract_overflow}
+				? extract_table($item, $col_widths, $opt, $known_refs)
+				: () ;
+			
 			$max_exceeded += print_table($item, $col_widths, $opt) ;
+			print_sections(\@sections) ;
 			}
 		else
 			{
@@ -1039,6 +1079,10 @@ sub print_border
 my ($type, $widths, $s, $alignments, $opt) = @_ ;
 my @parts ;
 
+# Without side pipes a border cell is $width columns wide, and the junction
+# is surrounded by one space, exactly like a row cell.
+my $fill = $opt->{no_sides} ? 0 : 2 ;
+
 for (my $i = 0; $i < @$widths; $i++)
 	{
 	if ($opt->{style} == 0 && $type eq 'middle')
@@ -1048,21 +1092,25 @@ for (my $i = 0; $i < @$widths; $i++)
 		}
 	else
 		{
-		push @parts, ' ' . $s->{h} x 3 . ' ' x ($widths->[$i] - 2) ;
+		# a closed frame: the border fills the whole cell
+		push @parts, $s->{h} x ($widths->[$i] + $fill) ;
 		}
 	}
 
+my %junction = ( top => $s->{t}, middle => $s->{cross}, bottom => $s->{b} ) ;
+my $join = $opt->{no_sides} ? ' ' . $junction{$type} . ' ' : $junction{$type} ;
+
 if ($type eq 'top')
 	{
-	print $s->{tl} . join($s->{t}, @parts) . $s->{tr} . "\n"  ;
+	print $s->{tl} . join($join, @parts) . $s->{tr} . "\n"  ;
 	}
 elsif ($type eq 'middle')
 	{
-	print $s->{l} . join($s->{cross}, @parts) . $s->{r} . "\n"  ;
+	print $s->{l} . join($join, @parts) . $s->{r} . "\n"  ;
 	}
 elsif ($type eq 'bottom')
 	{
-	print $s->{bl} . join($s->{b}, @parts) . $s->{br} . "\n"  ;
+	print $s->{bl} . join($join, @parts) . $s->{br} . "\n"  ;
 	}
 }
 
@@ -1074,7 +1122,10 @@ sub delimiter_cell
 my ($width, $align, $s, $opt) = @_ ;
 
 my $spaced  = $opt->{separator} eq 'spaced' ;
-my $room    = $spaced ? $width + 1 : $width + 2 ;
+my $no_sides = $opt->{no_sides} ;
+# With --no-sides a cell holds no outer space, so the part is $width columns.
+my $cell_w  = $no_sides ? $width : $width + 2 ;
+my $room    = $spaced && !$no_sides ? $width + 1 : $cell_w ;
 my $colon_l = ($align eq 'center' || $align eq 'left')  ? 1 : 0 ;
 my $colon_r = ($align eq 'center' || $align eq 'right') ? 1 : 0 ;
 
@@ -1084,8 +1135,8 @@ $dashes = $available if $dashes > $available ;
 $dashes = 1 if $dashes < 1 ;
 
 my $marker = ($colon_l ? ':' : '') . ($s->{h} x $dashes) . ($colon_r ? ':' : '') ;
-my $part   = ($spaced ? ' ' : '') . $marker ;
-$part .= ' ' x ($width + 2 - display_width($part)) ;
+my $part   = ($spaced && !$no_sides ? ' ' : '') . $marker ;
+$part .= ' ' x ($cell_w - display_width($part)) ;
 
 return $part ;
 }
@@ -1175,4 +1226,348 @@ else
 	}
 
 return ' ' x $left_pad . $text . ' ' x $right_pad ;
+}
+
+# ----------------------------------------------------------------------------
+# Long cell extraction
+#
+# A body cell wider than its column becomes " <short> [ref]", ten columns
+# for the marker. Its full text goes once below the table, as
+# "### <short> [ref]": the heading repeats what the cell now says, and the
+# ref stays at the end of the line.
+
+use constant MARKER_WIDTH => 10 ;
+use constant REF_LENGTH   => 7 ;
+
+sub shorten_cell
+{
+my ($text, $width) = @_ ;
+
+return undef unless defined $text && $width >= MARKER_WIDTH ;
+
+my $bytes  = $text ;
+utf8::encode($bytes) ; # hash the bytes as they appear in the file
+my $ref    = substr(sha1_hex($bytes), 0, REF_LENGTH) ;
+my $marker = ' [' . $ref . ']' ;
+my $budget = $width - MARKER_WIDTH ;
+
+return ($marker, $ref) if $budget < 1 ;
+
+my $cut = cut_position($text, $budget) ;
+
+my $short = defined $cut ? substr($text, 0, $cut) : '' ;
+$short =~ s/\s+$// ;
+$short =~ s/(?<!\\)\\$// ; # no dangling escape
+$short =~ s/\s+$// ;
+
+$short .= $marker ;
+
+return ($short, $ref) ;
+}
+
+# ----------------------------------------------------------------------------
+
+# Where the text may be cut, for a budget in display columns: after the last
+# punctuation mark that a space follows, else at the last space, else hard.
+sub cut_position
+{
+my ($text, $budget) = @_ ;
+
+my @chars   = split //, $text ;
+my $count   = scalar @chars ;
+my @blocked = (0) x ($count + 1) ;
+
+my $i = 0 ;
+while ($i < $count)
+	{
+	my $ch = $chars[$i] ;
+	
+	# a backtick run opens or closes a code span
+	if ($ch eq '`' && !has_odd_backslashes(\@chars, $i))
+		{
+		my $run = 1 ;
+		$run++ while $i + $run < $count && $chars[ $i + $run ] eq '`' ;
+		
+		my $close = find_closing_run(\@chars, $i + $run, $run) ;
+		
+		if ($close)
+			{
+			$blocked[$_] = 1 for ($i + 1 .. $close - 1) ;
+			$i = $close ;
+			}
+		else
+			{
+			$i += $run ;
+			}
+		next ;
+		}
+	
+	# never cut inside the target of a link: ]( ... )
+	if ($ch eq ']' && $i + 1 < $count && $chars[ $i + 1 ] eq '(')
+		{
+		my $depth = 0 ;
+		my $j     = $i + 1 ;
+		
+		while ($j < $count)
+			{
+			$depth++ if $chars[$j] eq '(' ;
+			$depth-- if $chars[$j] eq ')' ;
+			last if $depth == 0 ;
+			$j++ ;
+			}
+		
+		$blocked[$_] = 1 for ($i + 1 .. ($j < $count ? $j : $count - 1)) ;
+		$i = $j + 1 ;
+		next ;
+		}
+	
+	$i++ ;
+	}
+
+my $width = 0 ;
+my ($punctuation, $space, $hard) ;
+
+for my $p (1 .. $count)
+	{
+	$width += char_width($chars[ $p - 1 ]) ;
+	last if $width > $budget ;
+	
+	next if $blocked[$p] ;
+	next if $chars[ $p - 1 ] eq '\\' && $p < $count && $chars[$p] eq '|' ;
+	
+	$hard  = $p ;
+	$space = $p if $chars[ $p - 1 ] eq ' ' ;
+	$punctuation = $p
+		if $chars[ $p - 1 ] =~ /^[.;:,]$/ && $p < $count && $chars[$p] eq ' ' ;
+	}
+
+return $punctuation if defined $punctuation ;
+return $space       if defined $space ;
+return $hard ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub has_odd_backslashes
+{
+my ($chars, $at) = @_ ;
+
+my $count = 0 ;
+$count++ while $at - $count - 1 >= 0 && $chars->[ $at - $count - 1 ] eq '\\' ;
+
+return $count % 2 ;
+}
+
+# ----------------------------------------------------------------------------
+
+# The refs of the sections already in this document.
+sub document_refs
+{
+my ($lines) = @_ ;
+
+my %refs ;
+for my $line (@$lines)
+	{
+	$refs{$1} = 1
+		if defined $line && $line =~ /^\s*###\s+.*\[([0-9a-f]{7})\]\s*$/ ;
+	}
+
+return %refs ;
+}
+
+# ----------------------------------------------------------------------------
+
+# Rewrite the body cells that do not fit their column. Returns the new
+# sections, in the order they were made.
+sub extract_table
+{
+my ($item, $widths, $opt, $known_refs) = @_ ;
+
+my @sections ;
+my $table = $item->{table} ;
+my $s     = $styles{ $opt->{style} } ;
+
+# a table that --max-width prints unformatted gets no sections
+return @sections
+	if table_line_width($widths, $s, $opt->{no_sides}) > $opt->{max_table_width} ;
+
+for my $cells (@{ $table->{rows} })
+	{
+	my $last = $#$cells < $#$widths ? $#$cells : $#$widths ;
+	
+	for my $i (0 .. $last)
+		{
+		my $cell = $cells->[$i] ;
+		next unless defined $cell ;
+		
+		my $width = $widths->[$i] ;
+		next unless display_width($cell) > $width ;
+		
+		if ($cell =~ /(?:^| )\[([0-9a-f]{7})\]\z/)
+			{
+			my $ref = $1 ;
+			next if $known_refs->{$ref} ;
+			print STDERR "md-table-formatter: no section for [$ref]\n" ;
+			next ;
+			}
+		
+		my ($short, $ref) = shorten_cell($cell, $width) ;
+		next unless defined $short ;
+		
+		$cells->[$i] = $short ;
+		
+		next if $known_refs->{$ref} ;
+		$known_refs->{$ref} = 1 ;
+		
+		my $prefix = $short ;
+		$prefix =~ s/\s*\Q[$ref]\E\z// ;
+		$prefix =~ s/\s+$// ;
+		
+		push @sections, [ $ref, $cell, $prefix ] ;
+		}
+	}
+
+return @sections ;
+}
+
+# ----------------------------------------------------------------------------
+
+sub print_sections
+{
+my ($sections) = @_ ;
+
+for my $section (@$sections)
+	{
+	my ($ref, $text, $prefix) = @$section ;
+	my $heading = $prefix ne '' ? "$prefix [$ref]" : "[$ref]" ;
+	
+	print "\n### $heading\n\n$text\n" ;
+	}
+}
+
+# ----------------------------------------------------------------------------
+# Reintegration
+
+sub reintegrate
+{
+my ($opt, $lines) = @_ ;
+
+my (%sections, @section_line) ;
+
+my $i = 0 ;
+while ($i < @$lines)
+	{
+	# a section heading ends with its ref: "### <short text> [ref]"
+	unless ($lines->[$i] =~ /^\s*###\s+.*\[([0-9a-f]{7})\]\s*$/)
+		{
+		$i++ ;
+		next ;
+		}
+	
+	my $ref  = $1 ;
+	my $head = $i ;
+	$i++ ;
+	
+	while ($i < @$lines && $lines->[$i] =~ /^\s*$/) { $i++ }
+	
+	# the body is one paragraph: it ends at a blank line or a heading
+	my @text ;
+	while ($i < @$lines
+		&& $lines->[$i] !~ /^\s*$/
+		&& $lines->[$i] !~ /^\s*#{1,6}\s/)
+		{
+		push @text, $lines->[$i] ;
+		$i++ ;
+		}
+	
+	my $stop = $i - 1 ;
+	$head-- if $head > 0 && $lines->[ $head - 1 ] =~ /^\s*$/ ;
+	
+	if (!@text)
+		{
+		print STDERR "md-table-formatter: section [$ref] has no text\n" ;
+		exit 1 ;
+		}
+	
+	if (exists $sections{$ref})
+		{
+		print STDERR "md-table-formatter: two sections use [$ref]\n" ;
+		exit 1 ;
+		}
+	
+	$sections{$ref} = join(' ', map { trim($_) } @text) ;
+	$section_line[$_] = $ref for ($head .. $stop) ;
+	}
+
+my $max_exceeded = 0 ;
+my %used ;
+
+# the widths come from the table as written, before the text goes back
+my %natural = %$opt ;
+$natural{max_col_width} = undef ;
+$natural{col_caps}      = {} ;
+$natural{max_row_width} = 10_000 ;
+
+$i = 0 ;
+while ($i < @$lines)
+	{
+	if (!is_table_start($lines, $i))
+		{
+		my $ref = $section_line[$i] ;
+		print $lines->[$i] . "\n"
+			unless defined $ref && $used{$ref} ;
+		$i++ ;
+		next ;
+		}
+	
+	my $start = $i ;
+	my @table_lines ;
+	my $has_delimiter = ($start + 1 < @$lines && is_separator_line($lines->[$start + 1])) ;
+	
+	while ($i < @$lines && is_table_row($lines->[$i], $has_delimiter))
+		{
+		push @table_lines, $lines->[$i] ;
+		$i++ ;
+		}
+	
+	my $table = parse_table(\@table_lines, $start + 1) ;
+	
+	unless (@{ $table->{headers} })
+		{
+		print $_ . "\n" for @table_lines ;
+		next ;
+		}
+	
+	$table->{max_cols} = max_columns($table->{headers}, $table->{rows}) ;
+	
+	for my $cells ($table->{headers}, @{ $table->{rows} })
+		{
+		for my $c (0 .. $#$cells)
+			{
+			next unless $cells->[$c] =~ /(?:^| )\[([0-9a-f]{7})\]\z/ ;
+			
+			my $ref = $1 ;
+			unless (exists $sections{$ref})
+				{
+				print STDERR "md-table-formatter: no section for [$ref]\n" ;
+				next ;
+				}
+			
+			$cells->[$c] = $sections{$ref} ;
+			$used{$ref} = 1 ;
+			}
+		}
+	
+	# the restored table gets its natural widths; caps stay out of the way
+	my $widths = calculate_widths
+		(
+		$table->{headers}, $table->{rows}, $table->{max_cols},
+		\%natural, $styles{ $opt->{style} }
+		) ;
+	
+	my $item = { type => 'table', table => $table, lines => \@table_lines } ;
+	$max_exceeded += print_table($item, $widths, $opt) ;
+	}
+
+return $max_exceeded ;
 }

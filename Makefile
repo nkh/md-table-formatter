@@ -12,13 +12,17 @@ MANDIR  ?= $(PREFIX)/share/man/man1
 INSTALL ?= install
 
 PROG          = md-table-formatter
+MDBOOK        ?= mdbook
+BOOKDIR        = docs
+BOOKPORT      ?= 3000
+BOOKINDEX      = $(BOOKDIR)/book/index.html
 MANSRC        = man/md-table-formatter.md
 MANCONV       = man/md2man.pl
 BUILDDIR      = build
 MAN1          = $(BUILDDIR)/md-table-formatter.1
 INSTALLED_MAN = $(DESTDIR)$(MANDIR)/md-table-formatter.1
 
-.PHONY: help test check man install uninstall clean
+.PHONY: help test check man book serve open install uninstall clean
 
 help: ## show this help
 	@echo 'Usage: make [target] [VARIABLE=value]'
@@ -32,6 +36,8 @@ help: ## show this help
 	@echo '  MANDIR=$(MANDIR)'
 	@echo '  DESTDIR=$(DESTDIR)'
 	@echo '  INSTALL=$(INSTALL)'
+	@echo '  MDBOOK=$(MDBOOK)'
+	@echo '  BOOKPORT=$(BOOKPORT)'
 
 test: ## run the test suite
 	prove -l t
@@ -49,6 +55,23 @@ man: $(MAN1) ## render the generated man page as plain text
 		groff -man -Tutf8 $(MAN1); \
 	else \
 		echo "generated $(MAN1); install groff to render it"; \
+	fi
+
+book: ## build the mdBook documentation into docs/book
+	@command -v $(MDBOOK) >/dev/null 2>&1 || { echo 'make book: $(MDBOOK) not found; install mdBook' >&2; exit 1; }
+	$(MDBOOK) build $(BOOKDIR)
+
+serve: ## serve the docs with a local web server and reload on change
+	@command -v $(MDBOOK) >/dev/null 2>&1 || { echo 'make serve: $(MDBOOK) not found; install mdBook' >&2; exit 1; }
+	$(MDBOOK) serve $(BOOKDIR) --port $(BOOKPORT)
+
+open: book ## build the docs and open them in a browser
+	@if command -v xdg-open >/dev/null 2>&1; then \
+		xdg-open "$(BOOKINDEX)"; \
+	elif command -v open >/dev/null 2>&1; then \
+		open "$(BOOKINDEX)"; \
+	else \
+		echo "built $(BOOKINDEX); open it in a browser"; \
 	fi
 
 install: $(MAN1) ## install the program and the man page
@@ -71,4 +94,4 @@ uninstall: ## remove the installed program and man page
 	@echo "removed $(PROG) from $(DESTDIR)$(BINDIR) and md-table-formatter.1 from $(DESTDIR)$(MANDIR)"
 
 clean: ## remove generated files
-	rm -rf $(BUILDDIR)
+	rm -rf $(BUILDDIR) $(BOOKDIR)/book

@@ -1,0 +1,17 @@
+| Host    | Role      | Notes                      |
+| ---     | ---       | ---                        |
+| web-01  | front end | Serves the [f0953ca]       |
+| db-01   | database  | Primary copy, [c66c5fe]    |
+| mail-01 | mail      | Relay only, [2ec4040]      |
+
+### Serves the [f0953ca]
+
+Serves the public site from the cache
+
+### Primary copy, [c66c5fe]
+
+Primary copy, backups run at night
+
+### Relay only, [2ec4040]
+
+Relay only, no local mailboxes

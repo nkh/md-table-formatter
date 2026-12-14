@@ -1,0 +1,5 @@
+| Topic | Decision |
+| --- | --- |
+| Release date | Ship on the second Tuesday of March |
+| Test coverage | Add cases for the cut rules before the release |
+| Docs | Update the man page and the README together |

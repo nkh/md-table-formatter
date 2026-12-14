@@ -1,0 +1,5 @@
+| Option | Behaviour |
+| --- | --- |
+| --extract-overflow | Moves a long cell to a section below the table |
+| --reintegrate | Puts the text back and removes the section |
+| --max-width | Prints a table that is too wide as it is |

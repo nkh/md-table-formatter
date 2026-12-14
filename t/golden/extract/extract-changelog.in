@@ -1,0 +1,5 @@
+| Version | Date | Summary |
+| --- | --- | --- |
+| 2.4.0 | 2026-03-10 | Add --extract-overflow and --reintegrate |
+| 2.3.1 | 2026-02-02 | Fix the width of combining marks |
+| 2.3.0 | 2026-01-15 | Add --column-width and --separator |

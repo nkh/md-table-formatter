@@ -1,0 +1,17 @@
+| Version | Date       | Summary                        |
+| ---     | ---        | ---                            |
+| 2.4.0   | 2026-03-10 | Add [aad1bd0]                  |
+| 2.3.1   | 2026-02-02 | Fix the width of [8f1282f]     |
+| 2.3.0   | 2026-01-15 | Add --column-width [8066700]   |
+
+### Add [aad1bd0]
+
+Add --extract-overflow and --reintegrate
+
+### Fix the width of [8f1282f]
+
+Fix the width of combining marks
+
+### Add --column-width [8066700]
+
+Add --column-width and --separator

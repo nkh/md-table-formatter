@@ -1,0 +1,5 @@
+| Task | Command | Why |
+| --- | --- | --- |
+| Undo the last commit and keep the files | git reset --soft HEAD~1 | The changes stay staged and ready |
+| Show the branches already merged | git branch --merged | These branches are safe to delete |
+| Find the commit that broke a line | git log -S 'the old line' | It lists every change to that text |

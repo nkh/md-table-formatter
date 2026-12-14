@@ -1,0 +1,17 @@
+| Task                                    | Command                   | Why                      |
+| ---                                     | ---                       | ---                      |
+| Undo the last commit and keep the files | git reset --soft HEAD~1   | The changes [7c017b4]    |
+| Show the branches already merged        | git branch --merged       | These [2bd563f]          |
+| Find the commit that broke a line       | git log -S 'the old line' | It lists [9f55de3]       |
+
+### The changes [7c017b4]
+
+The changes stay staged and ready
+
+### These [2bd563f]
+
+These branches are safe to delete
+
+### It lists [9f55de3]
+
+It lists every change to that text

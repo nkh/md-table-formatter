@@ -1,0 +1,5 @@
+| Code | Meaning | What to do |
+| --- | --- | --- |
+| 404 | The page does not exist on this server | Check the link and try again |
+| 403 | The server refuses to show this page | Ask the owner for access |
+| 500 | The script failed before it sent a reply | Read the log file first |

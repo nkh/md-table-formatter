@@ -1,0 +1,5 @@
+| Task | Query |
+| --- | --- |
+| Count the rows per day | select day, count(*) from log group by day |
+| Find the slowest calls | select * from call order by ms desc limit 10 |
+| Drop the old rows | delete from log where day < current_date - 30 |

@@ -1,0 +1,5 @@
+| Host | Role | Notes |
+| --- | --- | --- |
+| web-01 | front end | Serves the public site from the cache |
+| db-01 | database | Primary copy, backups run at night |
+| mail-01 | mail | Relay only, no local mailboxes |

@@ -1,0 +1,5 @@
+| Field | Value |
+| --- | --- |
+| Reporter | a user of the 4.2 release on macOS |
+| Steps | open a table with one very long cell |
+| Expected | the table stays narrow and keeps the text |

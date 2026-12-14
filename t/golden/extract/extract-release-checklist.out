@@ -1,0 +1,17 @@
+| Step               | Owner | Detail                         |
+| ---                | ---   | ---                            |
+| Freeze the tree    | ana   | No new features [16078a3]      |
+| Run the full suite | ben   | Every test must [703677d]      |
+| Tag the release    | ana   | Push the tag and [c476fe4]     |
+
+### No new features [16078a3]
+
+No new features after this point
+
+### Every test must [703677d]
+
+Every test must pass on two Perl versions
+
+### Push the tag and [c476fe4]
+
+Push the tag and the notes together
