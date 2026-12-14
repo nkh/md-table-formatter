@@ -5,14 +5,26 @@
 The row is marked. There are three causes:
 
 - the row is wider than `--max-row-width`;
-- a cell is wider than its column, for example after a `--column-width` cap;
+- a cell is wider than its column, for example after a `--column-width` limit;
 - a pipe sits inside a code span and split the cell.
 
-Run with `--check-width` to see the line number and the widths:
+`--debug` explains the mark in words: the line number, the column and the
+widths. Add `--json` to `--debug` to get the same report as a pretty JSON
+object, with the cells of the row.
 
 ```bash
-md-table-formatter -r 185 -c doc.md > /dev/null
+md-table-formatter -r 185 --debug doc.md > /dev/null
 ```
+
+```text
+line 4: row 187 chars > limit 185 chars (@)
+  line 4 col 1: cell 26 chars, column 9 chars; widening gives 204 chars
+  line 3 col 2: cell 154 chars and sets the width
+```
+
+The marker can sit on a short row. A long row above it can fill a column, and
+then the short row has no room to widen its own column. See
+[Width limits and checks](width.md#why-a-short-row-can-be-marked).
 
 Fix the content, then run the formatter again. `@` is not table syntax; a file
 with `@` at the start of a row is not a valid Markdown table.
@@ -37,11 +49,21 @@ The tool never wraps cell text. A cell stays on one line. Use one of these:
 - edit the text, drop a column, or split the table in two;
 - `--max-width` only reports the problem; it does not shorten the table.
 
+## A table is printed unchanged and no row has `@`
+
+The table is wider than `--max-width`. The tool prints it as it was read and
+exits 1. It adds no `@`, because it does not touch the table. Add `--debug` to
+see the table width and the limit:
+
+```text
+line 1: table 187 chars > limit 185 chars; unchanged
+```
+
 ## `--extract-overflow` made no section
 
 - The table fits. No cell is wider than its column, so nothing is shortened.
 - The column is narrower than 10 columns, so the marker cannot fit. Give it a
-  cap of 10 or more.
+  width of 10 or more.
 - The table is over `--max-width`, so it was printed as it was read.
 - The marker already has a section, so a second run adds nothing.
 
@@ -73,7 +95,7 @@ Use `--extract-overflow` again, or keep the wide table.
 A usage or I/O error. The message on standard error names the problem:
 
 - an unknown option;
-- a value that is not a number;
+- a value that is not a number, or a `--column-width` value of 0;
 - an input file that cannot be read;
 - `--extract-overflow` and `--reintegrate` used together.
 

@@ -81,3 +81,19 @@ If the shell says `command not found`, the bin directory is not on `PATH`:
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
 ```
+
+## Bash completion
+
+The tool writes its own completion script. Save the script in the bash
+completion directory:
+
+```bash
+mkdir -p ~/.local/share/bash-completion/completions
+md-table-formatter --completion bash > ~/.local/share/bash-completion/completions/md-table-formatter
+```
+
+Open a new shell. Type `md-table-formatter --` and press Tab to see the
+options. Some systems read `/etc/bash_completion.d` instead. Save the script
+there when that directory exists.
+
+Only bash is supported. Any other shell name gives an error and exit code 2.

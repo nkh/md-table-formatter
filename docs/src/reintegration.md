@@ -153,7 +153,7 @@ text that was in the cell.
 
 Reintegration formats the table at its natural width.
 
-- `--column-width` still caps the columns, so a restored cell can get `@`.
+- `--column-width` still limits the columns, so a restored cell can get `@`.
 - `--max-row-width` still marks a row that does not fit.
 - Without either option, the restored table is as wide as its content.
 

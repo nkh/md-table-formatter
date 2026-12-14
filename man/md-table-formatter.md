@@ -34,8 +34,7 @@ pipes are preserved as written.
 The program formats; it does not rewrite content. Wide cells are never wrapped
 or shortened, except with **--extract-overflow**, which moves their text into a
 section below the table. Problems are reported by marking the offending row with a **@**
-prefix (and exit status 1), or, with **--check-width**, by a JSON line on
-standard error.
+prefix (and exit status 1), or, with **--debug**, in words on standard error.
 
 Widths are display widths: East Asian Wide and Fullwidth characters count as
 two columns, combining marks and zero-width joiners as zero, and an escaped
@@ -79,17 +78,28 @@ line wins.
 **--max-width** *N*, **-m** *N*
 : Maximum width of a formatted table, in display columns. Default: 10000. A
 table that would be wider is printed unformatted, exactly as it was read, and
-the exit status is 1.
+the exit status is 1. No row is marked with **@**. With **--debug**, the width
+of the table and the **--max-width** value that formats it are reported too.
 
 **--max-row-width** *N*, **-r** *N*
 : Maximum width of a single formatted row, in display columns. Default: 10000.
 A row that does not fit is printed with **@** prepended and the exit status is
-1. A cell wider than its column (for example after a **--column-width** cap) is
-marked the same way.
+1. A cell wider than its column (for example after a **--column-width** limit)
+is marked the same way.
 
-**--check-width**, **-c**
-: Also report every marked row on standard error as one JSON object per line.
-See **DIAGNOSTICS**.
+**--json**
+: Print each report on standard error as a pretty JSON object. This includes a
+marked row, a cell wider than its column, a table that **--max-width** passes
+through, and a pipe in a code span. Every width is a char count. **--json**
+alone prints nothing; with **--debug**, it replaces the words with JSON. It
+changes no output and no exit status. See **DIAGNOSTICS**.
+
+**--debug**
+: Explain every marked row on standard error in plain words. Each message gives
+the line and the column, and every number carries the unit *chars*. It names
+the cell that filled a column and what widening a column would do. It changes
+no output and no exit status. A column width limit that caused the mark is
+named too.
 
 ## Long cell extraction
 
@@ -131,8 +141,8 @@ whole, are marked with **@** and the exit status is 1. A column of exactly ten
 columns holds the marker alone, and the heading is then **### [ref]**. Two cells with the same
 text share one section. A table that **--max-width** prints unformatted gets no
 section, and **--max-width** alone never shortens a table: it prints a table
-that is too wide as it is and exits with status 1. The caps from
-**--column-width** decide the columns.
+that is too wide as it is and exits with status 1. **--column-width** decides
+the columns.
 
 Input:
 
@@ -162,7 +172,7 @@ the dark roast from the corner shop
 one large tin, not the glass bottle
 ```
 
-A plan table with a wider cap:
+A plan table with a wider column:
 
 ```text
 | Day | Plan |
@@ -209,22 +219,23 @@ exit status 1 and no output. The two options are exclusive.
 ## Column widths
 
 **--column-width** *N*
-: Cap every column at *N* characters.
+: Limit every column to *N* characters.
 
 **--column-width** *C=N*
-: Cap column *C* (1-based) at *N* characters.
+: Limit column *C* (1-based) to *N* characters.
 
 **--column-width** *C=N,D=M*
-: Cap several columns in one argument. The option may be repeated, and later
+: Limit several columns in one argument. The option may be repeated, and later
 values for a column override earlier ones.
 
-A cap only narrows a column; it never widens one. Because cell text is never
-wrapped, a cell wider than its capped column overflows, is marked with **@**,
-and makes the exit status 1. A cap is never applied below the delimiter floor.
-Under style 0 the floor is max(3, **--min-dashes**), so the delimiter row
-stays renderable. The other styles fill the border and size a column to its
-content, so their floor is 1. When you set **--min-dashes** *N*, every style
-keeps a column at least N wide. Caps apply to header cells too.
+The limit only makes a column narrower; it never makes one wider. Because cell
+text is never wrapped, a cell wider than its column overflows, is marked with
+**@**, and makes the exit status 1. The limit is never applied below the
+delimiter floor. Under style 0 the floor is max(3, **--min-dashes**), so the
+delimiter row stays renderable. The other styles fill the border and size a
+column to its content, so their floor is 1. When you set **--min-dashes** *N*,
+every style keeps a column at least N wide. The limit applies to header cells
+too.
 
 ## Delimiter row
 
@@ -267,6 +278,14 @@ pipes in the data are escaped so the resulting table parses correctly.
 
 ## Help
 
+**--completion** *SHELL*
+: Print a completion script for *SHELL* on standard output and exit with status
+0. Only **bash** is supported. Save the output in the bash completion directory:
+
+```text
+md-table-formatter --completion bash > ~/.local/share/bash-completion/completions/md-table-formatter
+```
+
 **--help**, **-h**
 : Print a short usage summary and exit with status 0.
 
@@ -280,28 +299,37 @@ A row is marked in three cases:
 
 - the formatted row is wider than **--max-row-width**;
 - a cell is wider than its column, which can happen after a **--column-width**
-cap because cell text is never wrapped;
+limit because cell text is never wrapped;
 - an unescaped pipe appears inside a code span. GFM splits that row into more
 cells than the author intended; write the pipe as `\|` to keep it in the cell.
 
-With **--check-width**, each marked row also produces one JSON object per line
-on standard error. A width problem reports the input line number, the computed
-column widths, the display width of each cell, and the width each cell renders
-at:
+With **--debug**, each marked row is also explained on standard error, in
+words:
 
-```json
-{"line": 3, "column_widths": [16, 9], "cells_widths": [16, 23], "cells_rendered_widths": [16, 23]}
+```text
+line 3: row 42 chars > limit 20 chars (@)
+  line 3 col 2: cell 31 chars, column 4 chars; widening gives 69 chars
+  line 1 col 1: cell 4 chars and sets the width
 ```
 
-The rendered width collapses escapes, removes `<br>` and strips emphasis and
-code markers, so it shows what a reader actually sees. A pipe inside a code
-span reports:
+The first line names the row, its size and the limit. Each line below it names
+one column: the cell size, the column size, and the row size if the column grew.
+A line that says "sets the width" names the cell that filled the column. A pipe
+inside a code span reports:
 
-```json
-{"line": 3, "pipe_in_code_span": true}
+```text
+a pipe inside a code span split the cell on line 3; write \| in the code span
 ```
 
-A row that is both too wide and contains such a pipe produces both objects.
+A row that is both too wide and contains such a pipe prints both reports.
+
+With **--json**, the report is a pretty object with a *line*, a *cause* and a
+*message*, plus the fields for that cause. A marked row carries *row_width*,
+*row_limit* and *columns*. Each column object has *index*, *text*, *cell_width*
+and *column_width*, and when they apply *row_width_if_widened*, *width_set_by*
+and *limited_by*. A table that **--max-width** passes through carries
+*table_width* and *table_limit*. The *message* repeats the words that
+**--debug** prints.
 
 # EXIT STATUS
 
@@ -327,11 +355,11 @@ Format a file, limiting every row to 185 display columns:
 md-table-formatter -r 185 doc.md > doc.md.tmp && mv doc.md.tmp doc.md
 ```
 
-Check a document in a script without modifying it; the JSON explains each
-marked row:
+Check a document in a script without modifying it; each marked row is
+explained on standard error:
 
 ```text
-md-table-formatter -r 185 -c doc.md > /dev/null
+md-table-formatter -r 185 --debug doc.md > /dev/null
 ```
 
 Format a single table from standard input for terminal display:
@@ -340,7 +368,7 @@ Format a single table from standard input for terminal display:
 cat table.md | md-table-formatter -s 2
 ```
 
-Cap the second column and use the compact delimiter row:
+Limit the second column and use the compact delimiter row:
 
 ```text
 md-table-formatter --column-width 2=12 --separator compact table.md

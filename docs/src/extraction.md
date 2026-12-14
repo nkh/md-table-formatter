@@ -248,5 +248,5 @@ Pick N from the space you have:
 - For a narrow side panel, use 24 and read the full text in the sections
   below the table.
 
-Run the tool with `--check-width` first. The JSON says which cell is too wide.
-That tells you which column to limit, and by how much.
+Run the tool with `--debug` first. The report names the cell that is too
+wide, with its column. That tells you which column to limit, and by how much.

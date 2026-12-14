@@ -18,8 +18,10 @@ output. The program never edits a file in place.
 | `--align-widths` | `-w` | | Share widths, keep the column count. |
 | `--max-width` | `-m` | N | Whole-table limit. Default 10000. |
 | `--max-row-width` | `-r` | N | Row limit. Default 10000. |
-| `--column-width` | | N or C=N | Cap every column, or column C, at N. |
-| `--check-width` | `-c` | | Write one JSON object per marked row to stderr. |
+| `--column-width` | | N or C=N | Limit every column, or column C, to N characters. |
+| `--debug` | | | Explain each marked row in words on stderr. |
+| `--json` | | | With `--debug`: print each report on stderr as pretty JSON. |
+| `--completion` | | bash | Print a bash completion script. |
 | `--separator` | | spaced, compact | Delimiter row style. Default spaced. |
 | `--min-dashes` | | N | Minimum dashes in a style 0 cell, and minimum column width. Default 3. |
 | `--extract-overflow` | | | Shorten wide body cells to ` [ref]`. |
@@ -62,11 +64,12 @@ part of a GFM table.
 
 A marked row gets `@` before its leading pipe. The exit code is 1. `@` is not
 table syntax, so a marked file is not a valid table until the cause is fixed.
-The JSON from `--check-width` names the cause:
+`--debug` names the line, the column and the widths:
 
-```json
-{"line": 3, "column_widths": [16, 9], "cells_widths": [16, 23], "cells_rendered_widths": [16, 23]}
-{"line": 7, "pipe_in_code_span": true}
+```text
+line 3: row 42 chars > limit 20 chars (@)
+  line 3 col 2: cell 31 chars, column 4 chars; widening gives 69 chars
+  line 1 col 1: cell 4 chars and sets the width
 ```
 
 ## Widths
@@ -79,9 +82,9 @@ The width of a cell is its display width:
   selector count as 0;
 - `\|` counts as 2 source columns, backslash and pipe.
 
-The rendered width is smaller: escapes collapse, `<br>` is removed, and
-backticks, `**`, `*` and `_` markers are not printed. `--check-width` reports
-both widths.
+A cell can render narrower than it is written: escapes collapse, `<br>` is
+removed, and backticks, `**`, `*` and `_` markers are not printed. The reports
+use the written width, because that is what sets the column size.
 
 ## Extraction details
 

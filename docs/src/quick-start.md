@@ -56,18 +56,19 @@ Before:
 Command:
 
 ```bash
-md-table-formatter -r 20 -c table.md > /dev/null
+md-table-formatter -r 20 --debug table.md > /dev/null
 ```
 
 Standard error:
 
-```json
-{"line": 3, "column_widths": [4, 4], "cells_widths": [1, 31], "cells_rendered_widths": [1, 31]}
+```text
+line 3: row 42 chars > limit 20 chars (@)
+  line 3 col 2: cell 31 chars, column 4 chars; widening gives 69 chars
+  line 1 col 1: cell 4 chars and sets the width
 ```
 
 Exit code `0` means every row fits. Exit code `1` means at least one row is too
-wide. With `-c`, or `--check-width`, each marked row also writes one JSON line
-to standard error.
+wide. Add `--debug` to see these words on standard error.
 
 ## Example 4: shorten a wide table
 

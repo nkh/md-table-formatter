@@ -78,7 +78,8 @@ my %opt =
 	TSV_no_header   => 0,
 	max_table_width => 10_000, # Set a high value to avoid truncation
 	max_row_width   => 10_000,
-	check_width     => 0,
+	debug           => 0,
+	json            => 0,
 	separator       => 'spaced',
 	min_dashes      => 3,
 	min_dashes_set  => 0,
@@ -118,9 +119,13 @@ while (@args)
 		usage_error('--max-width needs a number') unless defined $value && $value =~ /^\d+$/ ;
 		$opt{max_table_width} = $value ;
 		}
-	elsif ($arg eq '-c' || $arg eq '--check-width')
+	elsif ($arg eq '--json')
 		{
-		$opt{check_width} = 1 ;
+		$opt{json} = 1 ;
+		}
+	elsif ($arg eq '--debug')
+		{
+		$opt{debug} = 1 ;
 		}
 	elsif ($arg eq '-r' || $arg eq '--max-row-width')
 		{
@@ -137,10 +142,12 @@ while (@args)
 			{
 			if ($part =~ /^\s*(\d+)\s*=\s*(\d+)\s*$/)
 				{
+				usage_error("--column-width '$part' needs a width of 1 or more") unless $2 > 0 ;
 				$opt{col_caps}{$1} = $2 ;
 				}
 			elsif ($part =~ /^\s*(\d+)\s*$/)
 				{
+				usage_error("--column-width '$part' needs a width of 1 or more") unless $1 > 0 ;
 				$opt{max_col_width} = $1 ;
 				}
 			else
@@ -192,6 +199,14 @@ while (@args)
 	elsif ($arg eq '--reintegrate')
 		{
 		$opt{reintegrate} = 1 ;
+		}
+	elsif ($arg eq '--completion')
+		{
+		my $shell = shift @args ;
+		usage_error('--completion needs a shell, e.g. bash') unless defined $shell ;
+		usage_error("--completion supports bash only, not '$shell'") unless $shell eq 'bash' ;
+		print bash_completion() ;
+		exit 0 ;
 		}
 	elsif ($arg eq '-h' || $arg eq '--help')
 		{
@@ -279,14 +294,16 @@ Options:
   --max-width|m N       maximum table width
   --max-row-width|r N   maximum row width; rows that do not fit are prefixed
                         with '@' and the exit code is 1
-  --column-width N      cap every column at N characters
-  --column-width C=N    cap column C (1-based) at N characters
+  --column-width N      limit every column to N characters
+  --column-width C=N    limit column C (1-based) to N characters
   --column-width C=N,D=M  several columns in one argument (repeatable)
   --separator MODE      markdown delimiter row: spaced (default, "| --- |")
                         or compact ("|---|")
   --min-dashes N        minimum dashes in a delimiter cell and minimum column
                         width (default 3)
-  --check-width|c       report overflowing rows on stderr as JSON
+  --debug               explain each marked row on stderr
+  --json                with --debug, print each report as pretty JSON
+  --completion bash     print a bash completion script and exit
   --extract-overflow    shorten a cell wider than its column to " [ref]" and
                         write the full text in a section below the table
   --reintegrate         put the text back into the cells and drop the sections
@@ -313,6 +330,39 @@ Example:
   md-table-formatter -s 1 --align-all table.md
   md-table-formatter --column-width 2=12 --separator compact table.md
 HELP
+}
+
+sub bash_completion
+{
+return <<'COMPLETION' ;
+# bash completion for md-table-formatter
+# Install: md-table-formatter --completion bash \
+#            > ~/.local/share/bash-completion/completions/md-table-formatter
+_md_table_formatter()
+{
+    local cur prev opts
+    COMPREPLY=()
+    cur="${COMP_WORDS[COMP_CWORD]}"
+    prev="${COMP_WORDS[COMP_CWORD-1]}"
+    opts="-s --style -a --align-all -w --align-widths -m --max-width -r --max-row-width --debug --json --completion --column-width --separator --min-dashes --extract-overflow --reintegrate --no-top --no-bottom --no-sides --from-TSV --TSV-no-header --help"
+
+    case "$prev" in
+        -s|--style)     COMPREPLY=( $(compgen -W "0 1 2 3 4 5 6" -- "$cur") ) ; return 0 ;;
+        --separator)    COMPREPLY=( $(compgen -W "spaced compact" -- "$cur") ) ; return 0 ;;
+        --completion)   COMPREPLY=( $(compgen -W "bash" -- "$cur") ) ; return 0 ;;
+        --column-width) COMPREPLY=( $(compgen -W "20 2=12 2=12,4=30" -- "$cur") ) ; return 0 ;;
+        -m|--max-width|-r|--max-row-width|--min-dashes) return 0 ;;
+    esac
+
+    if [[ "$cur" == -* ]]
+    then
+        COMPREPLY=( $(compgen -W "$opts" -- "$cur") )
+    else
+        COMPREPLY=( $(compgen -f -- "$cur") )
+    fi
+}
+complete -F _md_table_formatter md-table-formatter
+COMPLETION
 }
 
 # ----------------------------------------------------------------------------
@@ -907,28 +957,6 @@ return $width ;
 
 # ----------------------------------------------------------------------------
 
-# Width of the cell as it renders: escapes collapse (`\|` is one column),
-# `<br>` is a line break, and emphasis/code markers are not printed.
-sub rendered_width
-{
-my ($text) = @_ ;
-
-return 0 unless defined $text ;
-
-my $rendered = $text ;
-$rendered =~ s/<br\s*\/?>//gi ;
-$rendered =~ s/\\\|/|/g ;
-$rendered =~ s/`([^`]*)`/$1/g ;
-$rendered =~ s/\*\*([^*]*)\*\*/$1/g ;
-$rendered =~ s/(?<!\\)\*([^*]+)\*/$1/g ;
-$rendered =~ s/(?<!\\)_([^_]+)_/$1/g ;
-$rendered =~ s/!?\[([^\]]*)\]\([^)]*\)/$1/g ;
-
-return display_width($rendered) ;
-}
-
-# ----------------------------------------------------------------------------
-
 sub join_row
 {
 my ($parts, $s, $no_sides) = @_ ;
@@ -1034,13 +1062,15 @@ if ($opt->{no_sides})
 
 my $table_width = table_line_width($widths, $s, $opt->{no_sides}) ;
 
+my $dbg = $opt->{debug} ? table_debug_info($table, $opt, $s) : undef ;
+
 my $max_exceeded = 0 ;
 
 if($table_width <= $opt->{max_table_width})
 	{
 	print_border('top', $widths, $s, $table->{alignments}, $opt) unless $opt->{no_top} ;
 	$max_exceeded += print_row($table->{headers}, $table->{header_line}, $widths,
-		$table->{alignments}, $opt, $s, $table->{header_pipe_warn}) ;
+		$table->{alignments}, $opt, $s, $table->{header_pipe_warn}, $dbg) ;
 	print_border('middle', $widths, $s, $table->{alignments}, $opt) ;
 	
 	for (my $index = 0; $index < @{ $table->{rows} }; $index++)
@@ -1053,7 +1083,8 @@ if($table_width <= $opt->{max_table_width})
 			$table->{alignments},
 			$opt,
 			$s,
-			$table->{row_pipe_warns}[$index]
+			$table->{row_pipe_warns}[$index],
+			$dbg
 			) ;
 		}
 	
@@ -1062,6 +1093,26 @@ if($table_width <= $opt->{max_table_width})
 else
 	{
 	$max_exceeded = 1 ;
+	
+	if ($dbg)
+		{
+		if ($opt->{json})
+			{
+			print STDERR json_render({
+				line         => json_num($table->{header_line}),
+				cause        => 'max-width',
+				message      => "line " . $table->{header_line} . ": table $table_width chars > limit "
+					. "$opt->{max_table_width} chars; unchanged",
+				table_width  => json_num($table_width),
+				table_limit  => json_num($opt->{max_table_width}),
+				}, 0) . "\n" ;
+			}
+		else
+			{
+			print STDERR "line " . $table->{header_line} . ": table $table_width chars > limit "
+				. "$opt->{max_table_width} chars; unchanged\n" ;
+			}
+		}
 	
 	for my $line ($item->{lines}->@*)
 		{
@@ -1143,11 +1194,276 @@ return $part ;
 
 # ----------------------------------------------------------------------------
 
+# Facts about a table that --debug needs: the widest text in each column and
+# the line that holds it.
+sub table_debug_info
+{
+my ($table, $opt, $s) = @_ ;
+
+my @widest      = (0) x $table->{max_cols} ;
+my @widest_line = ($table->{header_line}) x $table->{max_cols} ;
+my @widest_text = ('') x $table->{max_cols} ;
+my @line_of     = ( $table->{header_line}, @{ $table->{row_lines} } ) ;
+my @row_of      = ( $table->{headers}, @{ $table->{rows} } ) ;
+
+for my $r (0 .. $#row_of)
+	{
+	for my $i (0 .. $#{ $row_of[$r] })
+		{
+		my $width = display_width($row_of[$r][$i]) ;
+		if ($width > $widest[$i])
+			{
+			$widest[$i]      = $width ;
+			$widest_line[$i] = $line_of[$r] ;
+			$widest_text[$i] = $row_of[$r][$i] ;
+			}
+		}
+	}
+
+	return
+	{
+	widest      => \@widest,
+	widest_line => \@widest_line,
+	widest_text => \@widest_text,
+	} ;
+}
+
+# ----------------------------------------------------------------------------
+
+# A number, which --json prints without quotes.
+sub json_num
+{
+my ($value) = @_ ;
+return \( my $text = "$value" ) ;
+}
+
+sub json_string
+{
+my ($text) = @_ ;
+$text =~ s/\\/\\\\/g ;
+$text =~ s/"/\\"/g ;
+$text =~ s/\t/\\t/g ;
+$text =~ s/\r/\\r/g ;
+$text =~ s/\n/\\n/g ;
+$text =~ s/([\x00-\x1f])/sprintf('\\u%04x', ord $1)/ge ;
+return '"' . $text . '"' ;
+}
+
+sub json_render
+{
+my ($value, $depth) = @_ ;
+my $pad   = '  ' x $depth ;
+my $inner = '  ' x ($depth + 1) ;
+# Key order for --json, so every object reads in the same order.
+my @order = qw(
+	line cause message row_width row_limit table_width table_limit
+	columns index text cell_width column_width row_width_if_widened
+	width_set_by limited_by
+	) ;
+
+if (ref $value eq 'HASH')
+	{
+	my @keys = grep { exists $value->{$_} } @order ;
+	return '{}' unless @keys ;
+	my @parts = map { $inner . json_string($_) . ': ' . json_render($value->{$_}, $depth + 1) } @keys ;
+	return "{\n" . join(",\n", @parts) . "\n" . $pad . '}' ;
+	}
+
+if (ref $value eq 'ARRAY')
+	{
+	return '[]' unless @$value ;
+	my @parts = map { $inner . json_render($_, $depth + 1) } @$value ;
+	return "[\n" . join(",\n", @parts) . "\n" . $pad . ']' ;
+	}
+
+if (ref $value eq 'SCALAR')
+	{
+	return ${$value} ;
+	}
+
+return json_string($value) ;
+}
+
+# ----------------------------------------------------------------------------
+
+# One pretty JSON object per report for --json. Every width is a char count.
+sub debug_json
+{
+my ($at_line, $cells, $row, $widths, $cells_widths, $width_problem, $pipe_warn, $opt, $dbg) = @_ ;
+
+if ($width_problem)
+	{
+	my $row_width = display_width($row) ;
+	my $over      = $row_width > $opt->{max_row_width} ;
+	my @columns ;
+	
+	for my $i (0 .. $#$widths)
+		{
+		my $cell_width = $i < @$cells_widths ? $cells_widths->[$i] : 0 ;
+		my $column     = $widths->[$i] ;
+		my $data       =
+			{
+			index        => json_num($i + 1),
+			text         => $i < @$cells ? $cells->[$i] : '',
+			cell_width   => json_num($cell_width),
+			column_width => json_num($column),
+			} ;
+		
+		if (defined column_width_limit($opt, $i) && column_cap($opt, $i) < $dbg->{widest}[$i])
+			{
+			$data->{limited_by} = '--column-width' ;
+			}
+		elsif ($cell_width > $column)
+			{
+			$data->{row_width_if_widened} = json_num($row_width + $cell_width - $column) ;
+			}
+		
+		if ($over
+			&& $dbg->{widest_line}[$i] != $at_line
+			&& $column == $dbg->{widest}[$i])
+			{
+			$data->{width_set_by} =
+				{
+				line       => json_num($dbg->{widest_line}[$i]),
+				text       => $dbg->{widest_text}[$i],
+				cell_width => json_num($dbg->{widest}[$i]),
+				} ;
+			}
+		
+		push @columns, $data ;
+		}
+	
+	my $report =
+		{
+		line    => json_num($at_line),
+		cause   => $over ? 'max-row-width' : 'column-width',
+		message => $over
+			? "line $at_line: row $row_width chars > limit $opt->{max_row_width} chars (@)"
+			: "line $at_line: cell wider than its column (@)",
+		columns => \@columns,
+		} ;
+	
+	if ($over)
+		{
+		$report->{row_width} = json_num($row_width) ;
+		$report->{row_limit} = json_num($opt->{max_row_width}) ;
+		}
+	
+	print STDERR json_render($report, 0) . "\n" ;
+	}
+
+if ($pipe_warn)
+	{
+	print STDERR json_render({
+		line    => json_num($at_line),
+		cause   => 'pipe-in-code-span',
+		message => "a pipe inside a code span split the cell on line $at_line; write \\| in the code span",
+		}, 0) . "\n" ;
+	}
+}
+
+# ----------------------------------------------------------------------------
+
+# Explain a marked row on standard error. The numbers come from the same pass
+# that marked the row, so the message always matches the output.
+sub debug_row
+{
+my ($at_line, $cells, $row, $widths, $cells_widths, $width_problem, $pipe_warn, $opt, $dbg) = @_ ;
+
+return unless $dbg ;
+
+if ($opt->{json})
+	{
+	debug_json($at_line, $cells, $row, $widths, $cells_widths, $width_problem, $pipe_warn, $opt, $dbg) ;
+	return ;
+	}
+
+
+if ($width_problem)
+	{
+	my $row_width = display_width($row) ;
+	
+	if ($row_width > $opt->{max_row_width})
+		{
+		print STDERR "line $at_line: row $row_width chars > limit $opt->{max_row_width} chars (@)\n" ;
+		}
+	else
+		{
+		print STDERR "line $at_line: cell wider than its column (@)\n" ;
+		}
+	
+	for my $i (0 .. $#$widths)
+		{
+		next unless $i < @$cells_widths && $cells_widths->[$i] > $widths->[$i] ;
+		
+		if (defined column_width_limit($opt, $i) && column_cap($opt, $i) < $dbg->{widest}[$i])
+			{
+			print STDERR "  line $at_line col " . ($i + 1) . ": cell $cells_widths->[$i] chars, column "
+				. column_cap($opt, $i) . " chars (--column-width)\n" ;
+			}
+		else
+			{
+			my $wider = $row_width + $cells_widths->[$i] - $widths->[$i] ;
+			print STDERR "  line $at_line col " . ($i + 1) . ": cell $cells_widths->[$i] chars, column $widths->[$i] chars; "
+				. "widening gives $wider chars\n" ;
+			}
+		}
+	
+	# name the text that filled a column, so the trade-off is visible
+	for my $i (0 .. $#$widths)
+		{
+		next unless $row_width > $opt->{max_row_width} ;
+		next unless $dbg->{widest_line}[$i] != $at_line ;
+		next unless $widths->[$i] == $dbg->{widest}[$i] ;
+		
+		print STDERR "  line " . $dbg->{widest_line}[$i] . " col " . ($i + 1)
+			. ": cell " . $dbg->{widest}[$i] . " chars and sets the width\n" ;
+		}
+	
+
+	}
+
+if ($pipe_warn)
+	{
+			print STDERR "a pipe inside a code span split the cell on line $at_line; write \\| in the code span\n" ;
+	}
+}
+
+# ----------------------------------------------------------------------------
+
+# The option that limits a column, or undef.
+sub column_width_limit
+{
+my ($opt, $index) = @_ ;
+
+return '--column-width'
+	if exists $opt->{col_caps}{ $index + 1 } || defined $opt->{max_col_width} ;
+
+return undef ;
+}
+
+# ----------------------------------------------------------------------------
+
+# The narrowest column width limit that applies to a column, or a very large
+# number when the column has no limit.
+sub column_cap
+{
+my ($opt, $index) = @_ ;
+
+my $cap = defined $opt->{max_col_width} ? $opt->{max_col_width} : 1_000_000 ;
+my $own = $opt->{col_caps}{ $index + 1 } ;
+$cap = $own if defined $own && $own < $cap ;
+
+return $cap ;
+}
+
+# ----------------------------------------------------------------------------
+
 sub print_row
 {
-my ($cells, $at_line, $widths, $alignments, $opt, $s, $pipe_warn) = @_ ;
+my ($cells, $at_line, $widths, $alignments, $opt, $s, $pipe_warn, $dbg) = @_ ;
 
-my (@formatted, @cells_widths, @cells_rendered_widths) ;
+my (@formatted, @cells_widths) ;
 my $width_problem = 0 ;
 
 for (my $i = 0 ; $i < @$widths ; $i++)
@@ -1157,11 +1473,10 @@ for (my $i = 0 ; $i < @$widths ; $i++)
 	my $align = $i < @$alignments ? $alignments->[$i] : 'none' ;
 	
 	my $cell_width = display_width($cell) ;
-	$width_problem = 1 if $cell_width > $width ; # e.g. a --column-width cap
+	$width_problem = 1 if $cell_width > $width ; # e.g. a --column-width limit
 	
 	push @formatted, format_cell($cell, $width, $align) ;
 	push @cells_widths, $cell_width ;
-	push @cells_rendered_widths, rendered_width($cell) ;
 	}
 
 my $row = join_row(\@formatted, $s, $opt->{no_sides}) ;
@@ -1174,21 +1489,8 @@ if ($marked)
 	{
 	print "@" . $row . "\n"  ;
 	
-	if ($opt->{check_width} && $width_problem)
-		{
-		print STDERR 
-			  "{"
-			. "\"line\": $at_line, "
-			. "\"column_widths\": [" . join(', ', @$widths) . "], "
-			. "\"cells_widths\": [" . join(', ', @cells_widths) . "], "
-			. "\"cells_rendered_widths\": [" . join(', ', @cells_rendered_widths) . "]"
-			."}\n"  ;
-		}
-	
-	if ($opt->{check_width} && $pipe_warn)
-		{
-		print STDERR "{\"line\": $at_line, \"pipe_in_code_span\": true}\n" ;
-		}
+	debug_row($at_line, $cells, $row, $widths, \@cells_widths, $width_problem, $pipe_warn, $opt, $dbg)
+		if $opt->{debug} ;
 	}
 else
 	{
@@ -1558,7 +1860,7 @@ while ($i < @$lines)
 			}
 		}
 	
-	# the restored table gets its natural widths; caps stay out of the way
+	# the restored table gets its natural widths; width limits stay out of the way
 	my $widths = calculate_widths
 		(
 		$table->{headers}, $table->{rows}, $table->{max_cols},

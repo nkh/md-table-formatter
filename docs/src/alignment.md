@@ -113,10 +113,10 @@ After:
 The header cell sets the width here. The same rule applies under `-a` and
 `-w`: the shared width is the widest header or cell in that column position.
 
-## Example 4: a cap under `--align-all`
+## Example 4: a width limit under `--align-all`
 
-`--column-width` applies after the shared widths are known. The cap narrows
-that column in every table. A cell wider than the cap overflows, gets `@` and
+`--column-width` applies after the shared widths are known. The limit narrows
+that column in every table. A cell wider than the limit overflows, gets `@` and
 sets exit code 1. The tool does not wrap it.
 
 Before: the same two tables.

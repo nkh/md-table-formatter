@@ -9,7 +9,7 @@ A single-file Perl tool (`md-table-formatter` by nkh) that takes messy Markdown 
 
 ## Why use a tool instead of aligning by hand
 
-Hand-aligning Markdown tables is error-prone: column widths drift, padding is inconsistent, and there is no feedback when a row silently exceeds the terminal or viewer width. The tool does the alignment deterministically and, with `--check-width`, reports every offending row by line number so it can be fixed. Formatting and width-checking are separate concerns that the tool handles in one pass.
+Hand-aligning Markdown tables is error-prone: column widths drift, padding is inconsistent, and there is no feedback when a row silently exceeds the terminal or viewer width. The tool does the alignment deterministically and, with `--debug`, reports every offending row by line number so it can be fixed. Formatting and width-checking are separate concerns that the tool handles in one pass.
 
 ## Install
 
@@ -35,7 +35,7 @@ If `command not found`, the bindir is not on your PATH. Either add it (`export P
 
 ## The core workflow (format → check → fix)
 
-This is the proper way to use the tool. Two principles make it work: **always pass a row-width limit**, and **verify with `--check-width`** afterward. Without a width limit the tool happily aligns a table that is far too wide to read; without `--check-width` you get no signal that anything is wrong.
+This is the proper way to use the tool. Two principles make it work: **always pass a row-width limit**, and **read the report** afterward. Without a width limit the tool happily aligns a table that is far too wide to read; without `--debug` you get no line numbers.
 
 ### 1. Format the file in place
 
@@ -50,13 +50,15 @@ md-table-formatter --max-row-width 185 doc.md > doc.md.tmp && mv doc.md.tmp doc.
 ### 2. Check that every row fits
 
 ```bash
-md-table-formatter --max-row-width 185 --check-width doc.md > /dev/null
+md-table-formatter --max-row-width 185 --debug doc.md > /dev/null
 ```
 
-`--check-width` sends any overflowing row to stderr as JSON and sets a non-zero exit code:
+`--debug` explains any overflowing row on stderr in words, with its line, its column and the widths. The run exits 1. Add `--json` to `--debug` for a pretty object with the row cells:
 
-```json
-{"line": 104, "column_widths": [7, 5, 47, 30, 43, 34], "cells_widths": [11, 5, 47, 30, 43, 34], "cells_rendered_widths": [11, 5, 47, 30, 43, 34]}
+```text
+line 3: row 42 chars > limit 20 chars (@)
+  line 3 col 2: cell 31 chars, column 4 chars; widening gives 69 chars
+  line 1 col 1: cell 4 chars and sets the width
 ```
 
 - Exit code `0` → every row fits. Done.
@@ -65,7 +67,7 @@ md-table-formatter --max-row-width 185 --check-width doc.md > /dev/null
 
 ### 3. Fix overflowing rows, then re-check
 
-The tool aligns columns; **it does not reflow or wrap cell text.** When a row is too wide, you must edit the content yourself. The JSON `column_widths` vs `cells_widths` tells you which column(s) overflow. Effective fixes, in order of preference:
+The tool aligns columns; **it does not reflow or wrap cell text.** When a row is too wide, you must edit the content yourself. In the report, the `cell N chars, column M chars` lines tell you which columns overflow. Effective fixes, in order of preference:
 
 - **Merge two columns** into one when they carry the same idea (e.g. `Requirement` + `What it is for` → `Requirement — what it is for`).
 - **Shorten the prose** in the wide cells: drop filler words, use `;` instead of a full sentence, abbreviate repeated terms.
@@ -90,7 +92,7 @@ steps in order:
    says no, use the edits in step 3 instead.
 
 Never run `--extract-overflow` on a table that fits. Never shorten without
-the user's yes. Say which column you will cap and with what width before you
+the user's yes. Say which column you will limit and to what width before you
 run the command.
 
 ### Quick reference
@@ -100,13 +102,15 @@ Format and check:
 | Flag                       | What it does                                       |
 | ---                        | ---                                                |
 | `--max-row-width N` (`-r`) | Row limit. A wider row gets `@` and exit 1.        |
-| `--check-width` (`-c`)     | With `-r`: one JSON line per marked row on stderr. |
+| `--debug`                  | Explains each marked row in words on stderr.       |
+| `--json`                   | With `--debug`: each report as a pretty object.    |
+| `--completion bash`        | Prints a bash completion script and exits.         |
 
 Fit a wide table:
 
 | Flag                      | What it does                                                |
 | ---                       | ---                                                         |
-| `--column-width N`, `C=N` | Caps a column at N columns. A wider cell gets `@`.          |
+| `--column-width N`, `C=N` | Limits a column to N columns. A wider cell gets `@`.         |
 | `--extract-overflow`      | Moves a long cell to a section below the table as ` [ref]`. |
 | `--reintegrate`           | Puts the text back and deletes the section.                 |
 
@@ -120,7 +124,7 @@ Output style:
 | `--align-all` (`-a`)          | Share widths across tables and add columns.             |
 | `--align-widths` (`-w`)       | Share widths, keep the column count.                    |
 
-So: format with `--max-row-width`, verify with `--max-row-width --check-width`. An overflowing run always exits `1`; `--check-width` is what adds the JSON line numbers. `@` is a marker, not table syntax, so a file that contains it will not parse as the same table — fix the content before committing.
+So: format with `--max-row-width`, verify with `--max-row-width --debug`. An overflowing run always exits `1`; `--debug` adds the reason in words, with the line, the column and the widths in chars. `@` is a marker, not table syntax, so a file that contains it will not parse as the same table — fix the content before committing.
 
 ## Other operations
 
@@ -175,7 +179,7 @@ xnoremap <Leader>at :!md-table-formatter --max-row-width 185<CR>
 ## Common mistakes to avoid
 
 - **Forgetting `--max-row-width`.** Without it the tool aligns but never warns, so a 250-column table ships unnoticed. Always pass it.
-- **Trusting the `@` marker as formatted output.** `--max-row-width` prepends `@` and exits `1`, but `@` is not valid table syntax. Use `--check-width` for the line numbers, then edit the content and re-run.
+- **Trusting the `@` marker as formatted output.** `--max-row-width` prepends `@` and exits `1`, but `@` is not valid table syntax. Use `--debug` for the line numbers, then edit the content and re-run.
 - **Overwriting the source in place.** `md-table-formatter file.md > file.md` empties the file. Always go through a temp file.
 - **Shortening without consent.** `--extract-overflow` changes the table. Ask the user first, and only when the table is too large.
 - **Using a non-Markdown style for committed docs.** Styles 1–5 produce box-drawing/ASCII art that is not valid Markdown. Keep `--style 0` (the default) for `.md` files.

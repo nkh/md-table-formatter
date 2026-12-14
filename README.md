@@ -51,13 +51,15 @@ Options:
   --max-width|m N          maximum table width
   --max-row-width|r N      maximum row width; rows that do not fit are prefixed
                            with '@' and the exit code is 1
-  --column-width N         cap every column at N characters
-  --column-width C=N       cap column C (1-based) at N characters
+  --column-width N         limit every column to N characters
+  --column-width C=N       limit column C (1-based) to N characters
   --column-width C=N,D=M   several columns in one argument (repeatable)
   --separator MODE         markdown delimiter row: spaced (default, "| --- |")
                            or compact ("|---|")
   --min-dashes N           minimum dashes in a delimiter cell and minimum column width (default 3)
-  --check-width|c          report overflowing rows on stderr as JSON
+  --debug                  explain each marked row on stderr
+  --json                   with --debug, print each report as pretty JSON
+  --completion bash        print a bash completion script and exit
   --extract-overflow       shorten a cell wider than its column to " [ref]" and
                            write the full text in a section below the table
   --reintegrate            put the text back into the cells and drop the sections
@@ -85,10 +87,12 @@ Options:
 | 3 | reserved for non-portable output |
 
 A row gets `@` when it is too wide, has a bare pipe in a code span, or holds a
-cell wider than its `--column-width` cap.
+cell wider than its `--column-width` limit.
 
-`--max-row-width` alone exits `1` when it marks a row; `--check-width` adds the
-JSON diagnostic on stderr.
+`--max-row-width` alone exits `1` when it marks a row; `--debug` adds the
+report on stderr. A table over `--max-width` is printed unchanged and
+exits `1`; `--debug` explains it in words. With `--debug`, `--json` prints the
+same report as a pretty JSON object with the row cells.
 
 ## Input
 
@@ -135,39 +139,41 @@ stops the run with exit 1 and nothing on stdout.
 
 If `--max-row-width` is exceeded, the row is printed with `@` prepended and the
 exit code is 1. `@` is a marker, not valid table syntax; it makes the output
-non-reflowable, so prefer `--check-width` in scripts.
+non-reflowable, so prefer `--debug` in scripts.
 
 The same marker flags a row that contains a bare `|` inside a code span. GFM
 splits the row before it parses the code span, so the cell is almost never what
 the author meant; the tool keeps that behaviour and asks you to write `\|`
 instead of silently rewriting your text.
 
-With `--check-width`, overflowing rows are also reported on stderr:
+With `--debug`, overflowing rows are also reported on stderr:
 
-```json
-{"line": 3, "column_widths": [16, 9], "cells_widths": [16, 23], "cells_rendered_widths": [16, 23]}
+```text
+line 3: row 42 chars > limit 20 chars (@)
+  line 3 col 2: cell 31 chars, column 4 chars; widening gives 69 chars
+  line 1 col 1: cell 4 chars and sets the width
 ```
 
-`line` is the input line number, `column_widths` the computed column widths,
-`cells_widths` the display width of each cell, and `cells_rendered_widths` the
-width each cell renders at (escapes collapsed, `**`/backticks stripped).
+The first line names the row, its size and the limit. Each line below it names
+one column: the cell size, the column size, and the row size if the column grew.
+A line that says "sets the width" names the cell that filled the column.
 
-A bare pipe inside a code span is reported separately, because there is no
+A bare pipe inside a code span is reported on its own line, because there is no
 width problem to describe:
 
-```json
-{"line": 3, "pipe_in_code_span": true}
+```text
+a pipe inside a code span split the cell on line 3; write \| in the code span
 ```
 
-A row that is both too wide and has such a pipe produces both objects.
+A row that is both too wide and has such a pipe prints both reports.
 
-## Column width caps
+## Column width limits
 
-`--column-width` caps a column below its natural width. This tool does not wrap
-cell text, so a cell that is wider than its capped column overflows, gets the
-`@` marker and makes the exit code 1. A cap never goes below the delimiter
-floor: `max(3, --min-dashes)` under style 0, and 1 under the other styles, or
-N when you set `--min-dashes N`. A cap applies to header cells too.
+`--column-width` limits a column to N characters. This tool does not wrap cell
+text, so a cell that is wider than its column overflows, gets the `@` marker and
+makes the exit code 1. The limit never goes below the delimiter floor:
+`max(3, --min-dashes)` under style 0, and 1 under the other styles, or N when
+you set `--min-dashes N`. The limit applies to header cells too.
 
 ```text
 $ printf '| Name | Description |\n|---|---|\n| a | a long description |\n' | md-table-formatter --column-width 2=8
@@ -177,15 +183,15 @@ $ printf '| Name | Description |\n|---|---|\n| a | a long description |\n' | md-
 ```
 
 `--column-width 2=12,4=30` sets several columns; `--column-width 20` sets the
-global cap. Under `--align-all` the caps apply to every table.
+limit for every column. Under `--align-all` the limit applies to every table.
 
 ## Long cell extraction
 
 `--column-width` can make a cell wider than its column. `--extract-overflow`
 keeps the table narrow without losing a word: the cell becomes a marker and the
 text moves to a section under the table. `--max-width` does not shorten a table:
-a table that is too wide for it is printed as it is, with exit code 1. The caps
-from `--column-width` decide the columns.
+a table that is too wide for it is printed as it is, with exit code 1, and no
+row gets `@`. Add `--debug` to see the table width and the limit. `--column-width` decides the columns.
 
 ```text
 $ md-table-formatter --extract-overflow --column-width 2=20 table.md
@@ -219,7 +225,7 @@ $ md-table-formatter --reintegrate extracted.md
 
 ### Before and after
 
-A long list of fields is wide. Cap the description:
+A long list of fields is wide. Limit the description:
 
 ```text
 | Field | Type | Description |
@@ -249,7 +255,7 @@ Short name shown in the document header
 Time of the last write, in UTC
 ```
 
-A plan is wide too. Cap the plan column:
+A plan is wide too. Limit the plan column:
 
 ```text
 | Day | Plan |
@@ -506,7 +512,8 @@ diagnostics), `t/align.t` (`--align-all` versus `--align-widths`), `t/gfm.t`,
 
 It covers escaped pipes, backslash parity, code-span pipes, alignment
 round-trips, CJK and combining-mark widths, tables without a leading pipe,
-empty and extra cells, the code-span pipe warning, TSV escaping, column caps,
+empty and extra cells, the code-span pipe warning, TSV escaping, column width
+limits,
 the delimiter styles, multi-table documents under `-a`, `-w`, `-a -w` and
 `-w -a` (the later flag wins), the `--max-width` measurement and the exit codes.
 
