@@ -11,5 +11,6 @@
 - [Extract long cells](extraction.md)
 - [Put the text back](reintegration.md)
 - [TSV input](tsv.md)
+- [Use in Vim](vim.md)
 - [Troubleshooting](troubleshooting.md)
 - [Reference](reference.md)

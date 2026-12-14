@@ -79,12 +79,12 @@ Options:
 
 ## Exit codes
 
-| Code | Meaning |
-| ---  | --- |
-| 0 | formatted, nothing marked |
-| 1 | a row got `@`, or a table passed `--max-width` unchanged |
-| 2 | usage or I/O error |
-| 3 | reserved for non-portable output |
+| Code | Meaning                                                  |
+| ---  | ---                                                      |
+| 0    | formatted, nothing marked                                |
+| 1    | a row got `@`, or a table passed `--max-width` unchanged |
+| 2    | usage or I/O error                                       |
+| 3    | reserved for non-portable output                         |
 
 A row gets `@` when it is too wide, has a bare pipe in a code span, or holds a
 cell wider than its `--column-width` limit.
@@ -101,9 +101,9 @@ leading `|`, or is a GFM table without one, as long as a delimiter row follows
 the header:
 
 ```text
-Name | Description
---- | ---
-alpha | beta
+| Name  | Description |
+| ---   | ---         |
+| alpha | beta        |
 ```
 
 A row may have fewer cells than the header (it is padded) or more (the table
@@ -331,6 +331,10 @@ $ md-table-formatter --separator compact table.md
 every style. A border cell fills its column, so the frame stays closed.
 
 ## Vim integration
+
+The docs chapter [Use in Vim](docs/src/vim.md) gives a `<Leader>at` mapping
+that formats the table under the cursor and repeats with `.` through the
+vim-repeat plugin.
 
 ```vim
 nnoremap <Leader>at vip:!md-table-formatter --max-row-width 185<CR>
